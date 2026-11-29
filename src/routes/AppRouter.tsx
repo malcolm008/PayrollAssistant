@@ -20,7 +20,6 @@ import { AdvancesPage } from "../pages/advances/AdvancesPage";
 import { AdvanceTypesPage } from "../pages/advances/AdvanceTypesPage";
 import { DeductionTypesPage } from "../pages/settings/payroll/deduction-types/DeductionTypesPage";
 import { AllowanceTypesPage } from "../pages/settings/payroll/allowance-types/AllowanceTypesPage";
-import { CompanyInformationPage } from "../pages/settings/company/CompanyInformation";
 import { EmploymentTypesPage } from "../pages/settings/company/EmploymentTypesPage";
 import { LeaveTypesPage } from "../pages/settings/leave-types/LeaveTypesPage";
 import { LoanTypesPage } from "../pages/settings/loan-types/LoanTypesPage";
@@ -204,17 +203,6 @@ export function AppRouter() {
           <ProtectedRoute>
             <AuthenticatedLayout>
               <AdvanceTypesPage />
-            </AuthenticatedLayout>
-          </ProtectedRoute>
-        }
-      />
-
-      <Route
-        path="/settings/company"
-        element={
-          <ProtectedRoute>
-            <AuthenticatedLayout>
-              <CompanyInformationPage />
             </AuthenticatedLayout>
           </ProtectedRoute>
         }

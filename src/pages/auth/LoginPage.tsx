@@ -77,10 +77,8 @@ export function LoginPage({
 
       <Card className="overflow-hidden">
         <div className="border-b border-[var(--color-border)] px-6 py-7">
-          {/* Flex row container to align the icon and the text block side-by-side */}
           <div className="flex items-center gap-4">
             
-            {/* Icon Container (Stays exactly as it was) */}
             <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
               <ShieldLock size={21} />
             </div>

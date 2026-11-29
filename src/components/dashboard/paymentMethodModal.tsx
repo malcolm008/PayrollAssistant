@@ -23,7 +23,7 @@ interface PaymentMethodsModalProps {
 }
 
 export function PaymentMethodsModal({ onClose }: PaymentMethodsModalProps) {
-  const { methods, addMethod, updateMethod, deleteMethod, toggleMethodStatus } =
+  const { methods, addMethod, updateMethod, deleteMethod } =
     usePaymentMethods();
 
   // null shows the list, "new" and a record show the form.

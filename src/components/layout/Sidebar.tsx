@@ -49,11 +49,6 @@ const navigation = [
     icon: CircleDollarSign,
     children: [
       {
-        label: "Payroll Period",
-        path: "/payroll/period",
-        icon: Clock3,
-      },
-      {
         label: "Payroll Registration",
         path: "/payroll/registration",
         icon: UserPlus,
@@ -134,7 +129,6 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
           </div>
         </div>
 
-        {/* Navigation */}
         <nav className="flex-1 px-3 py-6">
           <div className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--color-text-muted)]">
             {!collapsed &&"Workspace"}
@@ -147,53 +141,43 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
               if ("children" in item && item.children) {
                 return (
                   <div key ={item.label}>
-                    <div className="relative flex items-center">
-                      <NavLink
-                        to={item.path}
-                        end
-                        title={collapsed ? item.label : undefined}
-                        className={() =>
-                          `group relative flex min-w-0 flex-1 items-center rounded lg px-3 py-3 text-sm transition-all duration-200 ${
-                            isPayrollActive
-                              ? "bg-[var(--color-surface-hover)] text-[var(--color-text)]" : "text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
-                          }`
-                        }
-                      >
-                        {isPayrollActive && (
-                          <span className="absolute left-0 h-6 w-[3px] rounded-r-full bg-[var(--color-brand)]" />
-                        )}
+                    <button
+                      type="button"
+                      title={collapsed ? item.label : undefined}
+                      onClick={() => setPayrollExpanded((expanded) => !expanded)}
+                      aria-label={payrollExpanded ? "Collapse Payroll submenu" : "Expand Payroll submenu"}
+                      className={`group relative flex w-full min-w-0 items-center rounded-lg px-3 py-3 text-sm transition-all duration-200 ${
+                        isPayrollActive
+                          ? "bg-[var(--color-surface-hover)] text-[var(--color-text)]"
+                          : "text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+                      }`}
+                    >
+                      {isPayrollActive && (
+                        <span className="absolute left-0 h-6 w-[3px] rounded-r-full bg-[var(--color-brand)]" />
+                      )}
 
-                        <Icon
-                          size={19}
-                          strokeWidth={isPayrollActive ? 2.2 : 1.8}
-                          className={`shrink-0 ${
-                            isPayrollActive
-                              ? "text-[var(--color-brand)]" : "text-[var(--color-text-muted)] group-hover:text-[var(--color-brand)]"
-                          }`}
-                        />
-                        {!collapsed && (
-                          <span className="ml-3 whitespace-nowrap">
+                      <Icon
+                        size={19}
+                        strokeWidth={isPayrollActive ? 2.2 : 1.8}
+                        className={`shrink-0 ${
+                          isPayrollActive
+                            ? "text-[var(--color-brand)]"
+                            : "text-[var(--color-text-muted)] group-hover:text-[var(--color-brand)]"
+                        }`}
+                      />
+
+                      {!collapsed && (
+                        <>
+                          <span className="ml-3 flex-1 whitespace-nowrap text-left">
                             {item.label}
                           </span>
-                        )}
-                      </NavLink>
-
-                      {!collapsed &&(
-                        <button 
-                          type="button"
-                          onClick={() =>
-                            setPayrollExpanded((expanded) => !expanded)
-                          }
-                          aria-label={payrollExpanded ? "Collapse Payroll submenu" : "Expand Payroll submenu"}
-                        >
                           <ChevronDown
                             size={15}
-                            className={`transitioin-transform duration-200 ${payrollExpanded ? "rotate-180" : ""}`}
+                            className={`transition-transform duration-200 ${payrollExpanded ? "rotate-180" : ""}`}
                           />
-                        </button>
+                        </>
                       )}
-                    </div>
-
+                    </button>
                     {!collapsed && payrollExpanded && (
                       <div className="ml-5 mt-1 space-y-1 border-l border-[var(--color-border-strong)] pl-3">
                         {item.children.map((child) => {

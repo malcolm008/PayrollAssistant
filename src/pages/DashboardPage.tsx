@@ -13,8 +13,11 @@ import {
   ChartNetwork,
   RotateCwFadingClock,
   Landmark,
+  Clock,
+  UserRoundX,
 } from "lucide-react";
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { GlobalIncrementModal, type IncrementEmployee } from "../features/modals/GlobalincrementModal";
 import { IndividualIncrementModal } from "../features/modals/IndividualincrementModal";
 import { DashboardLeaveWorkspace } from "../components/dashboard/dashboardLeaveWorkspace";
@@ -30,6 +33,9 @@ import { GLAccountsModal } from "../components/dashboard/glAccountsModal";
 import { DeductionsBillsAdvancesModal } from "../components/dashboard/deductionsBillsAdvancesModal";
 import { CompanyBankAccountsModal } from "../components/dashboard/companyBankAccountModal";
 import { PaymentMethodsModal } from "../components/dashboard/paymentMethodModal";
+import { CompanyConfigurationModal } from "../components/dashboard/companyConfigurationModal";
+import { TimeSettingsModal } from "../components/dashboard/TimeSettingsModal";
+import { TerminalBenefitsModal } from "../components/dashboard/TerminalBenefitsModal";
 
 const incrementEmployees: IncrementEmployee[] = [
   { id: "EMP-0001", name: "John Mwangi", department: "Finance", status: "Active", basicSalary: 1500000 },
@@ -134,6 +140,25 @@ export function DashboardPage() {
   const [showVariables, setShowVariables] = useState(false);
   const [showCompanyBankAccounts, setShowCompanyBankAccounts] = useState(false);
   const [showPaymentMethods, setShowPaymentMethods] = useState(false);
+  const [showCompanyConfig, setShowCompanyConfig] = useState(false);
+  const [showTimeConfig, setShowTimeConfig] = useState(false);
+  const [showTerminalConfig, setShowTerminalConfig] = useState(false);
+
+  const activePeriodName = (() => {
+    try {
+      const id = window.localStorage.getItem("payroll_active_period");
+      if (!id) return null;
+      const raw = window.localStorage.getItem("payroll_periods");
+      if (!raw) return null;
+      const periods = JSON.parse(raw) as Array<{id: string; name: string }>;
+
+      return periods.find((p) => p.id === id)?.name ?? null;
+    } catch {
+      return null;
+    }
+  })();
+
+  const navigate = useNavigate();
   
 
   return (
@@ -143,15 +168,19 @@ export function DashboardPage() {
             PAGE HEADER
         ========================================================= */}
         <div className="mb-8 flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
-          <div className="flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2">
+          <button
+            type="button"
+            onClick={() => navigate("/payroll/period")}
+            className="flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 transition-colors hover:border-[var(--color-brand)]/40 hover:bg-[var(--color-surface-hover)]"
+          >
             <Clock3 size={15} className="text-[var(--color-brand)]" />
             <span className="text-xs text-[var(--color-text-secondary)]">
               Payroll Period
             </span>
             <span className="text-xs font-semibold text-[var(--color-text)]">
-              September 2026
+              {activePeriodName ?? "Not set"}
             </span>
-          </div>
+          </button>
         </div>
 
         {/* =========================================================
@@ -221,9 +250,20 @@ export function DashboardPage() {
             {showVariables && (
               <DeductionsBillsAdvancesModal onClose={() => setShowVariables(false)} />
             )}
+            {showTimeConfig && (
+              <TimeSettingsModal onClose={() => setShowTimeConfig(false)} />
+            )}
+            {showTerminalConfig && (
+              <TerminalBenefitsModal onClose={() => setShowTerminalConfig(false)} />
+            )}            
+            {showCompanyConfig && (
+              <CompanyConfigurationModal
+                onClose={() => setShowCompanyConfig(false)}
+              />
+            )}
             {/* System Administration */}
             <section>
-              <SectionHeader title="System Administration" count={6}/>
+              <SectionHeader title="System Administration" count={9}/>
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                   <OperationTile
                     title="Income Tax Parameters"
@@ -261,6 +301,24 @@ export function DashboardPage() {
                     onClick={() => setShowPaymentMethods(true)}
                     accent="blueGreen"
                   />
+                  <OperationTile
+                    title="Company Configurations"
+                    icon={Landmark}
+                    onClick={() => setShowCompanyConfig(true)}
+                    accent="blueGreen"
+                  />
+                  <OperationTile
+                    title="Time Configurations"
+                    icon={Clock}
+                    onClick={() => setShowTimeConfig(true)}
+                    accent="blueGreen"
+                  />
+                  <OperationTile
+                    title="Terminal Benefits"
+                    icon={UserRoundX}
+                    onClick={() => setShowTerminalConfig(true)}
+                    accent="blueGreen"
+                  />                  
                 </div>
             </section>
           </div>
