@@ -32,8 +32,14 @@ export function CompanySelectPage({
       .then((list) => {
         if (active) setCompanies(list);
       })
-      .catch(() => {
-        if (active) setError("Could not load companies from the server.");
+      .catch((err: unknown) => {
+        if (!active) return;
+        const message =
+          err && typeof err === "object" && "message" in err
+            ? String((err as { message: unknown }).message)
+            : "Could not load companies from the server.";
+        console.error("Failed to load companies:", err);
+        setError(`Could not load companies: ${message}`);
       })
       .finally(() => {
         if (active) setLoading(false);
