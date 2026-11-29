@@ -1,49 +1,160 @@
-import { useState, type ReactNode } from "react";
-import { AuthContext } from "./authContext"; // Import context from the other file
-import type { User, Company } from "../types/authTypes";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { AuthContext } from "./authContext";
+import { supabase } from "../lib/supabase";
+import {
+  fetchUserProfile,
+  signInWithEmail,
+  signOut,
+} from "../services/auth";
+import type { Company, LoginResult, User } from "../types/authTypes";
 
-// This file ONLY exports the AuthProvider component.
-// It does NOT create or export the context.
 export function AuthProvider({ children }: { children: ReactNode }) {
-    const [user, setUser] = useState<User | null>(null);
-    const [company, setCompany] = useState<Company | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [company, setCompany] = useState<Company | null>(null);
+  const [loading, setLoading] = useState(true);
 
-    const login = async (username: string, password: string) => {
-        if (!username || !password || !company) {
-            return false;
+  // Prevents onAuthStateChange from setting state before login() finishes company checks
+  const loginInProgress = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+
+    async function restoreSession() {
+      try {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+
+        if (!session?.user) return;
+
+        const profileData = await fetchUserProfile(session.user.id);
+        if (!active) return;
+
+        if (!profileData || profileData.user.status !== "Active") {
+          await signOut();
+          return;
         }
 
-        setUser({
-            id: "USR-001",
-            name: "Administrator",
-            username,
-            role: "Administrator",
-        });
+        setUser(profileData.user);
+        setCompany(profileData.company);
+      } catch {
+        if (active) {
+          setUser(null);
+        }
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
 
-        return true;
-    };
+    restoreSession();
 
-    const logout = () => {
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange(async (event, session) => {
+      if (loginInProgress.current) return;
+
+      if (event === "SIGNED_OUT" || !session?.user) {
         setUser(null);
-        setCompany(null);
-    };
+        return;
+      }
 
-    const selectCompany = (selectedCompany: Company) => {
-        setCompany(selectedCompany);
-    };
+      if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+        try {
+          const profileData = await fetchUserProfile(session.user.id);
+          if (!active) return;
 
-    return (
-        <AuthContext.Provider
-            value={{
-                user,
-                company,
-                isAuthenticated: !!user,
-                login,
-                logout,
-                selectCompany,
-            }}
-        >
-            {children}
-        </AuthContext.Provider>
-    );
+          if (!profileData || profileData.user.status !== "Active") {
+            await signOut();
+            setUser(null);
+            return;
+          }
+
+          setUser(profileData.user);
+          setCompany(profileData.company);
+        } catch {
+          if (active) setUser(null);
+        }
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  const login = async (email: string, password: string): Promise<LoginResult> => {
+    if (!company) {
+      return { ok: false, error: "Please select a company first." };
+    }
+
+    loginInProgress.current = true;
+    try {
+      const { user: authUser } = await signInWithEmail(email, password);
+      if (!authUser) {
+        return { ok: false, error: "Unable to sign in. Please try again." };
+      }
+
+      const profileData = await fetchUserProfile(authUser.id);
+      if (!profileData) {
+        await signOut();
+        return {
+          ok: false,
+          error: "No user profile is linked to this account. Contact your administrator.",
+        };
+      }
+
+      if (profileData.user.status !== "Active") {
+        await signOut();
+        return {
+          ok: false,
+          error: "This account is inactive. Contact your administrator.",
+        };
+      }
+
+      if (profileData.user.companyId !== company.id) {
+        await signOut();
+        return {
+          ok: false,
+          error: `This account does not belong to ${company.name}.`,
+        };
+      }
+
+      setUser(profileData.user);
+      setCompany(profileData.company);
+      return { ok: true };
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Invalid email or password.";
+      return { ok: false, error: message };
+    } finally {
+      loginInProgress.current = false;
+    }
+  };
+
+  const logout = async () => {
+    await signOut();
+    setUser(null);
+    setCompany(null);
+  };
+
+  const selectCompany = (selectedCompany: Company) => {
+    setCompany(selectedCompany);
+  };
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        company,
+        isAuthenticated: !!user,
+        loading,
+        login,
+        logout,
+        selectCompany,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
 }

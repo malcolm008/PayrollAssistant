@@ -23,7 +23,7 @@ export function LoginPage({
 }: LoginPageProps) {
   const { company, login } = useAuth();
 
-  const [username, setUsername] = useState("");
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
   const [showPassword, setShowPassword] =
@@ -39,19 +39,20 @@ export function LoginPage({
 
     setError("");
 
-    if (!username || !password) {
-      setError("Please enter your username and password.");
+    if (!email.trim() || !password) {
+      setError("Please enter your email and password.");
       return;
     }
 
     setLoading(true);
 
     try {
-      const success = await login(username, password);
+      const result = await login(email, password);
 
-      if (!success) {
+      if (!result.ok) {
         setError(
-          "Unable to sign in. Please check your credentials.",
+          result.error ??
+            "Unable to sign in. Please check your credentials.",
         );
       } else {
         onSuccess();
@@ -115,14 +116,15 @@ export function LoginPage({
           )}
 
           <Input
-            id="username"
-            label="Username / Employee ID"
-            placeholder=""
-            value={username}
+            id="email"
+            label="Email"
+            type="email"
+            placeholder="name@company.com"
+            value={email}
             onChange={(event) =>
-              setUsername(event.target.value)
+              setEmail(event.target.value)
             }
-            autoComplete="username"
+            autoComplete="email"
           />
 
           <div className="relative">

@@ -3,11 +3,13 @@ import {
   Search,
   Landmark,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Input } from "../../components/ui/Input";
-import { companies, type Company } from "../../data/companies";
+import { Spinner } from "../../components/ui/Spinner";
+import { fetchCompanies } from "../../services/auth";
+import type { Company } from "../../types/authTypes";
 
 interface CompanySelectPageProps {
   onSelect: (company: Company) => void;
@@ -16,9 +18,31 @@ interface CompanySelectPageProps {
 export function CompanySelectPage({
   onSelect,
 }: CompanySelectPageProps) {
+  const [companies, setCompanies] = useState<Company[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [selectedCompany, setSelectedCompany] =
     useState<Company | null>(null);
+
+  useEffect(() => {
+    let active = true;
+
+    fetchCompanies()
+      .then((list) => {
+        if (active) setCompanies(list);
+      })
+      .catch(() => {
+        if (active) setError("Could not load companies from the server.");
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const filteredCompanies = companies.filter((company) => {
     const value = search.toLowerCase();
@@ -65,61 +89,74 @@ export function CompanySelectPage({
           </div>
         </div>
 
-        <div className="divide-y divide-[var(--color-border)]">
-          {filteredCompanies.map((company) => {
-            const selected =
-              selectedCompany?.id === company.id;
-
-            return (
-              <button
-                key={company.id}
-                onClick={() =>
-                  setSelectedCompany(company)
-                }
-                className={`flex w-full items-center gap-4 p-5 text-left transition-colors ${
-                  selected
-                    ? "bg-[var(--color-brand)]/[0.04]"
-                    : "hover:bg-[var(--color-surface-hover)]"
-                }`}
-              >
-                <div
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
-                    selected
-                      ? "bg-[var(--color-brand)] text-[var(--color-bg)]"
-                      : "bg-[var(--color-border-strong)] text-[var(--color-brand)]"
-                  }`}
-                >
-                  {company.code.slice(0, 2)}
-                </div>
-
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-sm font-semibold text-[var(--color-text)]">
-                    {company.name}
-                  </div>
-                </div>
-
-                <ArrowRight
-                  size={16}
-                  className={
-                    selected
-                      ? "text-[var(--color-brand)]"
-                      : "text-[var(--color-text-muted)]"
-                  }
-                />
-              </button>
-            );
-          })}
-        </div>
-
-        {filteredCompanies.length === 0 && (
-          <div className="p-12 text-center text-sm text-[var(--color-text-muted)]">
-            No authorized companies found.
+        {loading ? (
+          <div className="flex items-center justify-center gap-3 p-12 text-sm text-[var(--color-text-muted)]">
+            <Spinner size={18} />
+            Loading companies...
           </div>
+        ) : error ? (
+          <div className="p-12 text-center text-sm text-[var(--color-danger)]">
+            {error}
+          </div>
+        ) : (
+          <>
+            <div className="divide-y divide-[var(--color-border)]">
+              {filteredCompanies.map((company) => {
+                const selected =
+                  selectedCompany?.id === company.id;
+
+                return (
+                  <button
+                    key={company.id}
+                    onClick={() =>
+                      setSelectedCompany(company)
+                    }
+                    className={`flex w-full items-center gap-4 p-5 text-left transition-colors ${
+                      selected
+                        ? "bg-[var(--color-brand)]/[0.04]"
+                        : "hover:bg-[var(--color-surface-hover)]"
+                    }`}
+                  >
+                    <div
+                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-xs font-bold ${
+                        selected
+                          ? "bg-[var(--color-brand)] text-[var(--color-bg)]"
+                          : "bg-[var(--color-border-strong)] text-[var(--color-brand)]"
+                      }`}
+                    >
+                      {company.code.slice(0, 2)}
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-semibold text-[var(--color-text)]">
+                        {company.name}
+                      </div>
+                    </div>
+
+                    <ArrowRight
+                      size={16}
+                      className={
+                        selected
+                          ? "text-[var(--color-brand)]"
+                          : "text-[var(--color-text-muted)]"
+                      }
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            {filteredCompanies.length === 0 && (
+              <div className="p-12 text-center text-sm text-[var(--color-text-muted)]">
+                No authorized companies found.
+              </div>
+            )}
+          </>
         )}
 
         <div className="flex justify-end border-t border-[var(--color-border)] p-5">
           <Button
-            disabled={!selectedCompany}
+            disabled={!selectedCompany || loading}
             onClick={handleContinue}
           >
             Continue
@@ -129,7 +166,7 @@ export function CompanySelectPage({
       </Card>
 
       <p className="mt-5 text-center text-[11px] text-[var(--color-text-disabled)]">
-        Authorized access to subscribed organizations only.        
+        Authorized access to subscribed organizations only.
       </p>
     </div>
   );

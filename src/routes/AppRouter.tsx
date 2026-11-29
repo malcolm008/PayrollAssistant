@@ -27,13 +27,22 @@ import { DepartmentsPage } from "../pages/settings/departments/DepartmentsPage";
 import { BanksPage } from "../pages/settings/banking/BanksPage";
 import EmployeeTerminationPage from "../pages/employees/EmployeeTerminationPage";
 import PayrollPeriodPage from "../pages/payroll/PayrollPeriodPage";
+import { Spinner } from "../components/ui/Spinner";
 
 function ProtectedRoute({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const { isAuthenticated } = useAuth();
+  const { isAuthenticated, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--color-bg)]">
+        <Spinner size={24} />
+      </div>
+    );
+  }
 
   if (!isAuthenticated) {
     return <Navigate to="/company" replace />;
