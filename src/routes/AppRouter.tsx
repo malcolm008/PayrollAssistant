@@ -10,6 +10,7 @@ import { AuthLayout } from "../layouts/AuthLayout";
 import { AppLayout } from "../layouts/AppLayout";
 import { CompanySelectPage } from "../pages/auth/CompanySelectPage";
 import { LoginPage } from "../pages/auth/LoginPage";
+import { ResetPasswordPage } from "../pages/auth/ResetPasswordPage";
 import { DashboardPage } from "../pages/DashboardPage";
 import { EmployeesPage } from "../pages/employees/EmployeesPage";
 import SettingsPage from "../pages/settings/SettingsPage";
@@ -101,6 +102,15 @@ export function AppRouter() {
           ) : (
             <Navigate to="/company" replace />
           )
+        }
+      />
+
+      <Route
+        path="/reset-password"
+        element={
+          <AuthLayout>
+            <ResetPasswordPage />
+          </AuthLayout>
         }
       />
 

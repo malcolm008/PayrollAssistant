@@ -37,6 +37,22 @@ export async function signOut() {
   if (error) throw error;
 }
 
+export async function requestPasswordReset(email: string) {
+  const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
+    redirectTo: `${window.location.origin}/reset-password`,
+  });
+
+  if (error) throw error;
+}
+
+export async function updatePassword(newPassword: string) {
+  const { error } = await supabase.auth.updateUser({
+    password: newPassword,
+  });
+
+  if (error) throw error;
+}
+
 export async function fetchUserProfile(
   userId: string,
 ): Promise<{ user: User; company: Company } | null> {
