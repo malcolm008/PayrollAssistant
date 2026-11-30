@@ -98,7 +98,8 @@ Deno.serve(async (req: Request) => {
 
     } catch (err) {
         console.error("manage-user error:", err);
-        return json({ ok: false, error: "Internal server error" }, 500);
+        const message = err instanceof Error ? err.message : "Internal server error";
+        return json({ ok: false, error: message }, 500);
     }
 });
 
@@ -144,6 +145,7 @@ async function handleCreate(
 
     // If an initial password is provided, create the confirmed user directly (no email sent).
     // Otherwise fall back to inviteUserByEmail so the user sets their own password.
+    let createdUserId: string;
 
     if (password) {
         const { data: created, error: createErr } = await admin.auth.admin.createUser({
