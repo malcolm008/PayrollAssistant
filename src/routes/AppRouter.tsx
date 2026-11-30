@@ -29,6 +29,7 @@ import { BanksPage } from "../pages/settings/banking/BanksPage";
 import EmployeeTerminationPage from "../pages/employees/EmployeeTerminationPage";
 import PayrollPeriodPage from "../pages/payroll/PayrollPeriodPage";
 import { Spinner } from "../components/ui/Spinner";
+import { isSystemAdmin } from "../lib/permissions";
 
 function ProtectedRoute({
   children,
@@ -47,6 +48,32 @@ function ProtectedRoute({
 
   if (!isAuthenticated) {
     return <Navigate to="/company" replace />;
+  }
+
+  return children;
+}
+
+function AdminRoute({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const { user, isAuthenticated, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--color-bg)]">
+        <Spinner size={24} />
+      </div>
+    );
+  }
+
+  if (!isAuthenticated) {
+    return <Navigate to="/company" replace />;
+  }
+
+  if (!isSystemAdmin(user)) {
+    return <Navigate to="/dashboard" replace />;
   }
 
   return children;
@@ -197,88 +224,88 @@ export function AppRouter() {
       <Route
         path="/settings/payroll/allowance-types"
         element={
-          <ProtectedRoute>
+          <AdminRoute>
             <AuthenticatedLayout>
               <AllowanceTypesPage />
             </AuthenticatedLayout>
-          </ProtectedRoute>
+          </AdminRoute>
         }
       />
 
       <Route
         path="/settings/payroll/deduction-types"
         element={
-          <ProtectedRoute>
+          <AdminRoute>
             <AuthenticatedLayout>
               <DeductionTypesPage />
             </AuthenticatedLayout>
-          </ProtectedRoute>
+          </AdminRoute>
         }
       />   
 
       <Route
         path="/settings/payroll/advance-types"
         element={
-          <ProtectedRoute>
+          <AdminRoute>
             <AuthenticatedLayout>
               <AdvanceTypesPage />
             </AuthenticatedLayout>
-          </ProtectedRoute>
+          </AdminRoute>
         }
       />
 
       <Route
         path="/settings/company/employment-types"
         element={
-          <ProtectedRoute>
+          <AdminRoute>
             <AuthenticatedLayout>
               <EmploymentTypesPage />
             </AuthenticatedLayout>
-          </ProtectedRoute>
+          </AdminRoute>
         }
       />
 
       <Route
         path="/settings/payroll/leave-types"
         element={
-          <ProtectedRoute>
+          <AdminRoute>
             <AuthenticatedLayout>
               <LeaveTypesPage />
             </AuthenticatedLayout>
-          </ProtectedRoute>
+          </AdminRoute>
         }
       />
 
       <Route
         path="/settings/payroll/loan-types"
         element={
-          <ProtectedRoute>
+          <AdminRoute>
             <AuthenticatedLayout>
               <LoanTypesPage />
             </AuthenticatedLayout>
-          </ProtectedRoute>
+          </AdminRoute>
         }
       />
 
       <Route
         path="/settings/banking/banks"
         element={
-          <ProtectedRoute>
+          <AdminRoute>
             <AuthenticatedLayout>
               <BanksPage />
             </AuthenticatedLayout>
-          </ProtectedRoute>
+          </AdminRoute>
         }
       />
 
       <Route
         path="/departments"
         element={
-          <ProtectedRoute>
+          <AdminRoute>
             <AuthenticatedLayout>
               <DepartmentsPage />
             </AuthenticatedLayout>
-          </ProtectedRoute>
+          </AdminRoute>
         }
       />
 

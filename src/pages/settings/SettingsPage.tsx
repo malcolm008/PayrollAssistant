@@ -17,7 +17,9 @@ import {
   CalendarDays,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "../../hooks/useAuth";
 import { useTheme } from "../../hooks/useTheme";
+import { isSystemAdmin } from "../../lib/permissions";
 import type { ReactNode } from "react";
 import PaymentMethodsPanel from "../../components/settings/PaymentMethodsPanel";
 
@@ -48,6 +50,8 @@ const themeOptions: ThemeOption[] = [
 type SectionKey = "appearance" | "company" | "payroll" | "banking" ;
 
 export default function SettingsPage() {
+  const { user } = useAuth();
+  const canAdmin = isSystemAdmin(user);
   const { theme, setTheme } = useTheme();
   const navigate = useNavigate();
   const [showPaymentMethods, setShowPaymentMethods] = useState(false);
@@ -166,7 +170,8 @@ export default function SettingsPage() {
         )}
       </section>
 
-      {/* COMPANY INFORMATION CONFIGURATION*/}
+      {/* COMPANY INFORMATION CONFIGURATION (Admin only) */}
+      {canAdmin && (
       <section className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
         <button
           type="button"
@@ -224,8 +229,10 @@ export default function SettingsPage() {
           </div>
         )}
       </section>
+      )}
 
-      {/* PAYROLL CONFIGURATION */}
+      {/* PAYROLL CONFIGURATION (Admin only) */}
+      {canAdmin && (
       <section className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
         <button
           type="button"
@@ -299,8 +306,10 @@ export default function SettingsPage() {
           </div>
         )}
       </section>
+      )}
 
-      {/* BANKING CONFIGURATION */}
+      {/* BANKING CONFIGURATION (Admin only) */}
+      {canAdmin && (
       <section className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
         <button
           type="button"
@@ -349,7 +358,8 @@ export default function SettingsPage() {
           </div>
         )}
       </section>
-      {showPaymentMethods && (
+      )}
+      {canAdmin && showPaymentMethods && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
           onMouseDown={(event) => {

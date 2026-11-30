@@ -36,6 +36,8 @@ import { PaymentMethodsModal } from "../components/dashboard/paymentMethodModal"
 import { CompanyConfigurationModal } from "../components/dashboard/companyConfigurationModal";
 import { TimeSettingsModal } from "../components/dashboard/TimeSettingsModal";
 import { TerminalBenefitsModal } from "../components/dashboard/TerminalBenefitsModal";
+import { useAuth } from "../hooks/useAuth";
+import { isSystemAdmin } from "../lib/permissions";
 
 const incrementEmployees: IncrementEmployee[] = [
   { id: "EMP-0001", name: "John Mwangi", department: "Finance", status: "Active", basicSalary: 1500000 },
@@ -125,6 +127,9 @@ function SectionHeader({ title, count, action }: SectionHeaderProps) {
 }
 
 export function DashboardPage() {
+  const { user } = useAuth();
+  const canAdmin = isSystemAdmin(user);
+
   const [showGlobalIncrement, setShowGlobalIncrement] = useState(false);
   const [showIndividualIncrement, setShowIndividualIncrement] = useState(false);
   const [showLeaveWorkspace, setShowLeaveWorkspace] = useState(false);
@@ -233,7 +238,7 @@ export function DashboardPage() {
             {showPayrollConfig && (
               <PayrollConfigPanel onClose={() => setShowPayrollConfig(false)} />
             )}
-            {showPaymentVariable && (
+            {canAdmin && showPaymentVariable && (
               <PaymentVariablesModal onClose={() => setShowPaymentVariable(false)} />
             )}
             {showCostCenters && (
@@ -247,80 +252,82 @@ export function DashboardPage() {
             {showAccountAllocation && (
               <AccountAllocationModal onClose={() => setShowAccountAllocation(false)} />
             )}
-            {showVariables && (
+            {canAdmin && showVariables && (
               <DeductionsBillsAdvancesModal onClose={() => setShowVariables(false)} />
             )}
-            {showTimeConfig && (
+            {canAdmin && showTimeConfig && (
               <TimeSettingsModal onClose={() => setShowTimeConfig(false)} />
             )}
-            {showTerminalConfig && (
+            {canAdmin && showTerminalConfig && (
               <TerminalBenefitsModal onClose={() => setShowTerminalConfig(false)} />
-            )}            
-            {showCompanyConfig && (
+            )}
+            {canAdmin && showCompanyConfig && (
               <CompanyConfigurationModal
                 onClose={() => setShowCompanyConfig(false)}
               />
             )}
-            {/* System Administration */}
-            <section>
-              <SectionHeader title="System Administration" count={9}/>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-                  <OperationTile
-                    title="Income Tax Parameters"
-                    icon={Calculator}
-                    onClick={() => setShowIncomeTax(true)}
-                    accent="blueGreen"
-                  />
-                  <OperationTile
-                    title="System Users"
-                    icon={Users}
-                    onClick={() => setShowSystemUsers(true)}
-                    accent="blueGreen"
-                  />
-                  <OperationTile
-                    title="Payment Variables"
-                    icon={WalletCards}
-                    onClick={() => setShowPaymentVariable(true)}
-                    accent="blueGreen"
-                  />
-                  <OperationTile
-                    title="Deductions Variables"
-                    icon={WalletCards}
-                    onClick={() => setShowVariables(true)}
-                    accent="blueGreen"
-                  />
-                  <OperationTile
-                    title="Company Bank Accounts"
-                    icon={Landmark}
-                    onClick={() => setShowCompanyBankAccounts(true)}
-                    accent="blueGreen"
-                  />
-                  <OperationTile
-                    title="Payment Methods"
-                    icon={Landmark}
-                    onClick={() => setShowPaymentMethods(true)}
-                    accent="blueGreen"
-                  />
-                  <OperationTile
-                    title="Company Configurations"
-                    icon={Landmark}
-                    onClick={() => setShowCompanyConfig(true)}
-                    accent="blueGreen"
-                  />
-                  <OperationTile
-                    title="Time Configurations"
-                    icon={Clock}
-                    onClick={() => setShowTimeConfig(true)}
-                    accent="blueGreen"
-                  />
-                  <OperationTile
-                    title="Terminal Benefits"
-                    icon={UserRoundX}
-                    onClick={() => setShowTerminalConfig(true)}
-                    accent="blueGreen"
-                  />                  
-                </div>
-            </section>
+            {/* System Administration (System Administrator only) */}
+            {canAdmin && (
+              <section>
+                <SectionHeader title="System Administration" count={9}/>
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <OperationTile
+                      title="Income Tax Parameters"
+                      icon={Calculator}
+                      onClick={() => setShowIncomeTax(true)}
+                      accent="blueGreen"
+                    />
+                    <OperationTile
+                      title="System Users"
+                      icon={Users}
+                      onClick={() => setShowSystemUsers(true)}
+                      accent="blueGreen"
+                    />
+                    <OperationTile
+                      title="Payment Variables"
+                      icon={WalletCards}
+                      onClick={() => setShowPaymentVariable(true)}
+                      accent="blueGreen"
+                    />
+                    <OperationTile
+                      title="Deductions Variables"
+                      icon={WalletCards}
+                      onClick={() => setShowVariables(true)}
+                      accent="blueGreen"
+                    />
+                    <OperationTile
+                      title="Company Bank Accounts"
+                      icon={Landmark}
+                      onClick={() => setShowCompanyBankAccounts(true)}
+                      accent="blueGreen"
+                    />
+                    <OperationTile
+                      title="Payment Methods"
+                      icon={Landmark}
+                      onClick={() => setShowPaymentMethods(true)}
+                      accent="blueGreen"
+                    />
+                    <OperationTile
+                      title="Company Configurations"
+                      icon={Landmark}
+                      onClick={() => setShowCompanyConfig(true)}
+                      accent="blueGreen"
+                    />
+                    <OperationTile
+                      title="Time Configurations"
+                      icon={Clock}
+                      onClick={() => setShowTimeConfig(true)}
+                      accent="blueGreen"
+                    />
+                    <OperationTile
+                      title="Terminal Benefits"
+                      icon={UserRoundX}
+                      onClick={() => setShowTerminalConfig(true)}
+                      accent="blueGreen"
+                    />                  
+                  </div>
+              </section>
+            )}
           </div>
 
           {/* Right rail: Global Operations */}
@@ -367,7 +374,7 @@ export function DashboardPage() {
                 }}
               />
             )}
-            {showPaymentMethods && (
+            {canAdmin && showPaymentMethods && (
               <PaymentMethodsModal onClose={() => setShowPaymentMethods(false)} />
             )}
             {showIndividualIncrement && (
@@ -387,7 +394,7 @@ export function DashboardPage() {
                 onClose={() => setShowPensionReceipts(false)}
               />
             )}
-            {showCompanyBankAccounts && (
+            {canAdmin && showCompanyBankAccounts && (
               <CompanyBankAccountsModal onClose={() => setShowCompanyBankAccounts(false)} />
             )}
             {showPayslipBroadcast && (
@@ -397,7 +404,7 @@ export function DashboardPage() {
               />
             )}
 
-            {showIncomeTax && (
+            {canAdmin && showIncomeTax && (
               <IncomeTaxParametersModal
                 payrollPeriod="September 2026"
                 onClose={() => setShowIncomeTax(false)}
@@ -407,12 +414,12 @@ export function DashboardPage() {
                 }}
               />
             )}
-            {showSystemUsers && (
+            {canAdmin && showSystemUsers && (
               <SystemUsersModal
-                currentUserId="USR-0001"  // the signed-in user's id
+                currentUserId={user?.id}
                 onClose={() => setShowSystemUsers(false)}
-                onSaveUser={(user, password) => console.log("Save user", user, password)}
-                onStatusChange={(user) => console.log("Status", user)}
+                onSaveUser={(savedUser, password) => console.log("Save user", savedUser, password)}
+                onStatusChange={(changedUser) => console.log("Status", changedUser)}
               />
             )}
           </aside>
