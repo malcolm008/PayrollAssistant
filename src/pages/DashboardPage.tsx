@@ -418,8 +418,6 @@ export function DashboardPage() {
               <SystemUsersModal
                 currentUserId={user?.id}
                 onClose={() => setShowSystemUsers(false)}
-                onSaveUser={(savedUser, password) => console.log("Save user", savedUser, password)}
-                onStatusChange={(changedUser) => console.log("Status", changedUser)}
               />
             )}
           </aside>
