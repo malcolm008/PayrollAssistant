@@ -2,6 +2,8 @@ import {
     AlertCircle,
     ArrowLeft,
     ChevronDown,
+    Eye,
+    EyeOff,
     Loader2,
     Mail,
     Pencil,
@@ -62,6 +64,7 @@ const RoleBadge = ({ role }: { role: RoleId }) => (
 interface FormState {
     full_name: string;
     email: string;
+    password: string;
     role: RoleId;
     status: CompanyUser["status"];
     access: Record<ModuleId, AccessLevel>;
@@ -89,6 +92,7 @@ function UserForm({
             ? {
                   full_name: editingUser.full_name,
                   email: editingUser.email,
+                  password: "",
                   role: editingUser.role,
                   status: editingUser.status,
                   access: accessFor(editingUser.role),
@@ -96,12 +100,14 @@ function UserForm({
             : {
                   full_name: "",
                   email: "",
+                  password: "",
                   role: "auditor",
                   status: "Active",
                   access: accessFor("auditor"),
               },
     );
 
+    const [showPassword, setShowPassword] = useState(false);
     const [saving, setSaving] = useState(false);
     const [submitted, setSubmitted] = useState(false);
     const [serverError, setServerError] = useState<string | null>(null);
@@ -115,7 +121,7 @@ function UserForm({
         setDraft((prev) => ({ ...prev, [key]: value }));
 
     const errors = useMemo(() => {
-        const result: Partial<Record<"full_name" | "email", string>> = {};
+        const result: Partial<Record<"full_name" | "email" | "password", string>> = {};
 
         if (!draft.full_name.trim()) result.full_name = "Required";
 
@@ -130,6 +136,14 @@ function UserForm({
             )
         ) {
             result.email = "Email already used in this company";
+        }
+
+        if (isNew) {
+            if (!draft.password) {
+                result.password = "Required";
+            } else if (draft.password.length < 8) {
+                result.password = "At least 8 characters";
+            }
         }
 
         return result;
@@ -153,6 +167,7 @@ function UserForm({
                     full_name: draft.full_name.trim(),
                     email: draft.email.trim(),
                     role: draft.role,
+                    password: draft.password,
                 });
             } else {
                 result = await callManageUser({
@@ -248,13 +263,35 @@ function UserForm({
                                 className={`${fieldInputClass} ${invalidClass("email")} disabled:opacity-60`}
                             />
                             {fieldError("email")}
-                            {isNew && (
-                                <span className="block text-[11px] text-[var(--color-text-muted)]">
-                                    An invite email will be sent so the user can set their own password.
-                                </span>
-                            )}
                         </>
                     </Field>
+
+                    {isNew && (
+                        <Field label="Initial Password">
+                            <>
+                                <div className="relative">
+                                    <input
+                                        type={showPassword ? "text" : "password"}
+                                        value={draft.password}
+                                        onChange={(e) => set("password", e.target.value)}
+                                        autoComplete="new-password"
+                                        placeholder="At least 8 characters"
+                                        disabled={saving}
+                                        className={`${fieldInputClass} pr-10 ${invalidClass("password")}`}
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowPassword((prev) => !prev)}
+                                        aria-label={showPassword ? "Hide password" : "Show password"}
+                                        className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                                    >
+                                        {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                                    </button>
+                                </div>
+                                {fieldError("password")}
+                            </>
+                        </Field>
+                    )}
 
                     <Field label="Status">
                         <div className="relative">

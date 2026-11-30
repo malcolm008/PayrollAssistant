@@ -15,6 +15,7 @@ interface RequestPayload {
     full_name?: string;
     email?: string;
     role?: string;
+    password?: string;
     // update / reset_password
     user_id?: string;      // profiles.id (= auth.users.id)
     status?: string;
@@ -108,46 +109,79 @@ async function handleCreate(
     companyId: string,
     payload: RequestPayload,
 ) {
-    const { full_name, email, role } = payload;
+    const { full_name, email, role, password } = payload;
 
     if (!full_name?.trim() || !email?.trim() || !role) {
         return json({ ok: false, error: "full_name, email and role are required" }, 400);
     }
 
-    // Check email not already used in this company
-    const { data: existing } = await admin
+    if (password !== undefined && password.length < 8) {
+        return json({ ok: false, error: "Password must be at least 8 characters" }, 400);
+    }
+
+    const normalizedEmail = email.trim().toLowerCase();
+
+    // Check email not already used (profiles.email is globally unique)
+    const { data: existing, error: existingErr } = await admin
         .from("profiles")
         .select("id")
-        .eq("email", email.trim().toLowerCase())
-        .eq("company_id", companyId)
+        .eq("email", normalizedEmail)
         .maybeSingle();
 
+    if (existingErr) {
+        console.error("profiles lookup error:", existingErr);
+        return json({
+            ok: false,
+            error: `Database check failed: ${existingErr.message} (${existingErr.code ?? "unknown"})`,
+        }, 500);
+    }
+
     if (existing) {
-        return json({ ok: false, error: "A user with that email already exists in this company" }, 409);
+        return json({ ok: false, error: "A user with that email already exists" }, 409);
     }
 
     const siteUrl = Deno.env.get("SITE_URL")?.replace(/\/+$/, "");
 
-    // Create the auth user and send an invite email (user sets their own password)
-    const { data: invited, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(
-        email.trim().toLowerCase(),
-        {
-            data: { full_name: full_name.trim() },
-            ...(siteUrl ? { redirectTo: `${siteUrl}/reset-password` } : {}),
-        },
-    );
+    // If an initial password is provided, create the confirmed user directly (no email sent).
+    // Otherwise fall back to inviteUserByEmail so the user sets their own password.
 
-    if (inviteErr || !invited.user) {
-        console.error("inviteUserByEmail error:", inviteErr);
-        return json({ ok: false, error: inviteErr?.message ?? "Failed to create auth user" }, 500);
+    if (password) {
+        const { data: created, error: createErr } = await admin.auth.admin.createUser({
+            email: normalizedEmail,
+            password,
+            email_confirm: true,
+            user_metadata: { full_name: full_name.trim() },
+        });
+
+        if (createErr || !created.user) {
+            console.error("createUser error:", createErr);
+            return json({ ok: false, error: createErr?.message ?? "Failed to create auth user" }, 500);
+        }
+
+        createdUserId = created.user.id;
+    } else {
+        const { data: invited, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(
+            normalizedEmail,
+            {
+                data: { full_name: full_name.trim() },
+                ...(siteUrl ? { redirectTo: `${siteUrl}/reset-password` } : {}),
+            },
+        );
+
+        if (inviteErr || !invited.user) {
+            console.error("inviteUserByEmail error:", inviteErr);
+            return json({ ok: false, error: inviteErr?.message ?? "Failed to invite auth user" }, 500);
+        }
+
+        createdUserId = invited.user.id;
     }
 
     // Insert the profile row
     const { error: insertErr } = await admin.from("profiles").insert({
-        id: invited.user.id,
+        id: createdUserId,
         company_id: companyId,
         full_name: full_name.trim(),
-        email: email.trim().toLowerCase(),
+        email: normalizedEmail,
         role,
         status: "Active",
     });
@@ -155,11 +189,14 @@ async function handleCreate(
     if (insertErr) {
         console.error("profiles insert error:", insertErr);
         // Best-effort: delete the orphaned auth user
-        await admin.auth.admin.deleteUser(invited.user.id);
-        return json({ ok: false, error: "Failed to create user profile" }, 500);
+        await admin.auth.admin.deleteUser(createdUserId);
+        return json({
+            ok: false,
+            error: `Failed to create user profile: ${insertErr.message} (${insertErr.code ?? "unknown"})`,
+        }, 500);
     }
 
-    return json({ ok: true, user_id: invited.user.id });
+    return json({ ok: true, user_id: createdUserId });
 }
 
 async function handleUpdate(

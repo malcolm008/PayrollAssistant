@@ -37,7 +37,7 @@ export async function fetchCompanyUsers(): Promise<{ data: CompanyUser[] | null;
 // ── Write (via Edge Function) ────────────────────────────────────────────────
 
 type ManageUserPayload =
-    | { action: "create"; full_name: string; email: string; role: RoleId }
+    | { action: "create"; full_name: string; email: string; role: RoleId; password?: string }
     | { action: "update"; user_id: string; full_name?: string; role?: RoleId; status?: "Active" | "Inactive" }
     | { action: "reset_password"; user_id: string };
 
