@@ -8,7 +8,6 @@ import {
   Settings,
   UsersRound,
   UserMinus,
-  Clock3,
   History,
   ClipboardList,
   Receipt,
@@ -18,9 +17,13 @@ import {
   CreditCardIcon,
   CircleDollarSign,
   ReceiptText,
+  LogOut,
 } from "lucide-react";
 
-import { NavLink, useLocation } from "react-router-dom";
+import { NavLink, useLocation, useNavigate } from "react-router-dom";
+import { ROLES } from "../../data/roles";
+import { useAuth } from "../../hooks/useAuth";
+import { getInitials } from "../../lib/utils";
 
 interface SidebarProps {
   collapsed: boolean;
@@ -94,10 +97,20 @@ const navigation = [
 
 export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { user, logout } = useAuth();
 
   const isPayrollRoute = location.pathname.startsWith("/payroll");
   const [payrollExpanded, setPayrollExpanded] = useState(isPayrollRoute);
   const isPayrollActive = isPayrollRoute;
+
+  const initials = getInitials(user?.name);
+  const roleLabel = user ? ROLES[user.role]?.label ?? user.role : "";
+
+  const handleSignOut = async () => {
+    await logout();
+    navigate("/company", { replace: true });
+  };
   
 
   return (
@@ -294,19 +307,31 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
             }`}
           >
             <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--color-surface-hover)] text-xs font-semibold text-[var(--color-brand)]">
-              AD
+              {initials}
             </div>
 
             {!collapsed && (
-              <div className="min-w-0">
-                <div className="truncate text-xs font-semibold text-[var(--color-text)]">
-                  Administrator
+              <>
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-semibold text-[var(--color-text)]">
+                    {user?.name ?? "User"}
+                  </div>
+
+                  <div className="truncate text-[11px] text-[var(--color-text-muted)]">
+                    {roleLabel}
+                  </div>
                 </div>
 
-                <div className="truncate text-[11px] text-[var(--color-text-muted)]">
-                  System Admin
-                </div>
-              </div>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  title="Sign out"
+                  aria-label="Sign out"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger)]"
+                >
+                  <LogOut size={15} />
+                </button>
+              </>
             )}
           </div>
         </div>
