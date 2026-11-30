@@ -1,3 +1,4 @@
+import { FunctionsHttpError } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 import type { RoleId } from "../types/systemUser";
 
@@ -53,8 +54,19 @@ export async function callManageUser(
     });
 
     if (error) {
-        // Edge Function transport error (network, CORS, etc.)
-        console.error("callManageUser transport error:", error);
+        if (error instanceof FunctionsHttpError) {
+            try {
+                const body = await error.context.json() as { error?: string; message?: string; msg?: string };
+                const serverMessage = body?.error ?? body?.message ?? body?.msg;
+                if (serverMessage) {
+                    console.error("callManageUser server error:", body);
+                    return { ok: false, error: serverMessage };
+                }
+            } catch {
+                // Fall back to plain text / default message if body isn't JSON
+            }
+        }
+        console.error("callManageUser error:", error);
         return { ok: false, error: error.message };
     }
 

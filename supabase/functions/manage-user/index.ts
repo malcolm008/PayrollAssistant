@@ -1,4 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
+import { createClient } from "jsr:@supabase/supabase-js@2";
 
 const corsHeaders = {
     "Access-Control-Allow-Origin": "*",
@@ -43,20 +43,21 @@ Deno.serve(async (req: Request) => {
         // Caller client — respects RLS; used to verify the caller's identity
         const callerClient = createClient(supabaseUrl, anonKey, {
             global: { headers: { Authorization: authHeader } },
-            auth: { persistSession: false },
+            auth: { persistSession: false, autoRefreshToken: false },
         });
 
         // Admin client — bypasses RLS; used only after identity is confirmed
         const adminClient = createClient(supabaseUrl, serviceKey, {
-            auth: { persistSession: false },
+            auth: { persistSession: false, autoRefreshToken: false },
         });
 
         // ── 2. Verify caller is an active administrator ──────────────────────
+        const token = authHeader.replace(/^Bearer\s+/i, "");
         const { data: { user: callerAuthUser }, error: callerErr } =
-            await callerClient.auth.getUser();
+            await callerClient.auth.getUser(token);
 
         if (callerErr || !callerAuthUser) {
-            return json({ ok: false, error: "Unauthorized" }, 401);
+            return json({ ok: false, error: callerErr?.message ?? "Unauthorized" }, 401);
         }
 
         const { data: callerProfile, error: profileErr } = await callerClient
@@ -125,12 +126,14 @@ async function handleCreate(
         return json({ ok: false, error: "A user with that email already exists in this company" }, 409);
     }
 
+    const siteUrl = Deno.env.get("SITE_URL")?.replace(/\/+$/, "");
+
     // Create the auth user and send an invite email (user sets their own password)
     const { data: invited, error: inviteErr } = await admin.auth.admin.inviteUserByEmail(
         email.trim().toLowerCase(),
         {
             data: { full_name: full_name.trim() },
-            redirectTo: `${Deno.env.get("SITE_URL") ?? ""}/reset-password`,
+            ...(siteUrl ? { redirectTo: `${siteUrl}/reset-password` } : {}),
         },
     );
 
@@ -234,9 +237,11 @@ async function handleResetPassword(
         return json({ ok: false, error: "Cannot manage users from another company" }, 403);
     }
 
+    const siteUrl = Deno.env.get("SITE_URL")?.replace(/\/+$/, "");
+
     const { error: resetErr } = await admin.auth.resetPasswordForEmail(
         target.email,
-        { redirectTo: `${Deno.env.get("SITE_URL") ?? ""}/reset-password` },
+        siteUrl ? { redirectTo: `${siteUrl}/reset-password` } : undefined,
     );
 
     if (resetErr) {
