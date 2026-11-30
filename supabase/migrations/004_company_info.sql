@@ -17,9 +17,10 @@ alter table public.companies
 -- ── 2. Enable RLS on companies (was not enabled before) ─────
 alter table public.companies enable row level security;
 
--- Drop the broad anon SELECT policy from migration 001 if it exists,
+-- Drop the broad SELECT policies from migration 001 if they exist,
 -- then add tighter per-role policies.
 drop policy if exists "Anyone can view companies" on public.companies;
+drop policy if exists "Public can view companies list" on public.companies;
 
 -- Anon users still need to SELECT companies for the login/company-select page.
 create policy "Anon can list companies"

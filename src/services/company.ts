@@ -27,10 +27,11 @@ export type CompanyPatch = Omit<CompanyRow, "id" | "code">;
 // ── Company ──────────────────────────────────────────────────
 
 /** Fetch the currently signed-in user's company row. */
-export async function fetchMyCompany(): Promise<CompanyRow> {
+export async function fetchMyCompany(companyId: string): Promise<CompanyRow> {
   const { data, error } = await supabase
     .from("companies")
     .select("id, code, name, registration_number, tin_number, wcf_number, phone, email, city, address")
+    .eq("id", companyId)
     .single();
 
   if (error) throw new Error(error.message);

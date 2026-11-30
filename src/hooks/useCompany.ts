@@ -63,25 +63,21 @@ export function useCompany(): UseCompanyResult {
   const [departments, setDepartments] = useState<LookupRow[]>([]);
   const [jobTitles, setJobTitles] = useState<LookupRow[]>([]);
   const [employmentTypes, setEmploymentTypes] = useState<LookupRow[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loadedCompanyId, setLoadedCompanyId] = useState<string | null>(null);
   const [error, setError] = useState("");
+
+  const loading = Boolean(companyId) && loadedCompanyId !== companyId;
 
   // Load all company data once we have a companyId
   useEffect(() => {
-    if (!companyId) {
-      setLoading(false);
-      return;
-    }
+    if (!companyId) return;
 
     let cancelled = false;
 
     async function load() {
-      setLoading(true);
-      setError("");
-
       try {
         const [co, depts, jobs, types] = await Promise.all([
-          fetchMyCompany(),
+          fetchMyCompany(companyId!),
           fetchDepartments(companyId!),
           fetchJobTitles(companyId!),
           fetchEmploymentTypes(companyId!),
@@ -92,13 +88,14 @@ export function useCompany(): UseCompanyResult {
           setDepartments(depts);
           setJobTitles(jobs);
           setEmploymentTypes(types);
+          setError("");
         }
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Failed to load company data.");
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (!cancelled) setLoadedCompanyId(companyId);
       }
     }
 
