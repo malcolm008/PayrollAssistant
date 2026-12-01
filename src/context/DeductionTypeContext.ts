@@ -2,32 +2,33 @@ import { createContext } from "react";
 import type { DeductionType } from "../types/deduction";
 
 export interface CreateDeductionPayload {
-    code: string;
-    name: string;
-    description: string;
-    calculationMethod: DeductionType["calculationMethod"];
-    defaultValue?: number;
-    statutory: boolean;
-    recurring: boolean;
+  code: string;
+  name: string;
+  description: string;
+  calculationMethod: DeductionType["calculationMethod"];
+  defaultValue?: number;
+  statutory: boolean;
+  recurring: boolean;
+  active?: boolean;
 }
 
 export interface DeductionTypeContextValue {
-    deductionTypes: DeductionType[];
+  deductionTypes: DeductionType[];
+  loading: boolean;
+  error: string;
 
-    createDeductionType: (
-        payload: CreateDeductionPayload
-    ) => DeductionType;
+  createDeductionType: (
+    payload: CreateDeductionPayload,
+  ) => Promise<DeductionType>;
 
-    updateDeductionType: (
-        id: string,
-        updates: Partial<DeductionType>
-    ) => void;
+  updateDeductionType: (
+    id: string,
+    updates: Partial<DeductionType>,
+  ) => Promise<void>;
 
-    deleteDeductionType: (id: string) => void;
-
-    toggleDeductionType: (id: string) => void;
+  deleteDeductionType: (id: string) => Promise<void>;
+  toggleDeductionType: (id: string) => Promise<void>;
 }
 
-export const DeductionTypeContext = createContext<DeductionTypeContextValue | undefined>(
-    undefined
-);
+export const DeductionTypeContext =
+  createContext<DeductionTypeContextValue | undefined>(undefined);

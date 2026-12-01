@@ -59,6 +59,8 @@ const blankAllowance: AllowanceDraft = {
 export function AllowanceTypesModal({ onClose }: ModalProps) {
   const {
     allowanceTypes,
+    loading,
+    error,
     createAllowanceType,
     updateAllowanceType,
     deleteAllowanceType,
@@ -72,6 +74,8 @@ export function AllowanceTypesModal({ onClose }: ModalProps) {
       codeHint="e.g. TRANSPORT"
       nameHint="e.g. Transport Allowance"
       items={allowanceTypes}
+      loading={loading}
+      error={error}
       blank={blankAllowance}
       stats={[
         { label: "Taxable", test: (item) => item.taxable },
@@ -162,6 +166,8 @@ const blankDeduction: DeductionDraft = {
 export function DeductionTypesModal({ onClose }: ModalProps) {
   const {
     deductionTypes,
+    loading,
+    error,
     createDeductionType,
     updateDeductionType,
     deleteDeductionType,
@@ -175,6 +181,8 @@ export function DeductionTypesModal({ onClose }: ModalProps) {
       codeHint="e.g. PAYE"
       nameHint="e.g. PAYE"
       items={deductionTypes}
+      loading={loading}
+      error={error}
       blank={blankDeduction}
       stats={[
         { label: "Statutory", test: (item) => item.statutory },

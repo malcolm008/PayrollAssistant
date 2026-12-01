@@ -1,108 +1,60 @@
+import { useCallback, useMemo, type ReactNode } from "react";
 import {
-    useEffect,
-    useMemo,
-    useState,
-    type ReactNode,
-} from "react";
-import type { DeductionType } from "../types/deduction";
-import { defaultDeductionTypes } from "../data/deduction";
-
-import {
-    DeductionTypeContext,
-    type DeductionTypeContextValue,
+  DeductionTypeContext,
+  type CreateDeductionPayload,
+  type DeductionTypeContextValue,
 } from "./DeductionTypeContext";
-
-const STORAGE_KEY = "payroll-deduction-types";
-
-const createId = () =>
-  `DET-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+import { useCompanyConfigList } from "../hooks/useCompanyConfigList";
+import { deductionTypeService } from "../services/payrollConfig";
 
 export function DeductionTypeProvider({
-    children,
+  children,
 }: {
-    children: ReactNode;
+  children: ReactNode;
 }) {
-    const [deductionTypes, setDeductionTypes] = useState<DeductionType[]>(
-        () => {
-        try {
-            const stored = localStorage.getItem(STORAGE_KEY);
+  const {
+    items: deductionTypes,
+    loading,
+    error,
+    createItem,
+    updateItem,
+    deleteItem,
+    toggleItem,
+  } = useCompanyConfigList(
+    deductionTypeService,
+    "Failed to load deduction types.",
+  );
 
-            if (stored) {
-            return JSON.parse(stored) as DeductionType[];
-            }
-        } catch {
-            // Ignore malformed local storage data.
-        }
+  const createDeductionType = useCallback(
+    (payload: CreateDeductionPayload) =>
+      createItem({ ...payload, active: payload.active ?? true }),
+    [createItem],
+  );
 
-        return defaultDeductionTypes;
-        }
-    );
+  const value = useMemo<DeductionTypeContextValue>(
+    () => ({
+      deductionTypes,
+      loading,
+      error,
+      createDeductionType,
+      updateDeductionType: updateItem,
+      deleteDeductionType: deleteItem,
+      toggleDeductionType: toggleItem,
+    }),
+    [
+      deductionTypes,
+      loading,
+      error,
+      createDeductionType,
+      updateItem,
+      deleteItem,
+      toggleItem,
+    ],
+  );
 
-    useEffect(() => {
-        localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(deductionTypes)
-        );
-    }, [deductionTypes]);
-
-    const value = useMemo<DeductionTypeContextValue>(
-        () => ({
-        deductionTypes,
-
-        createDeductionType: (payload) => {
-            const newType: DeductionType = {
-            id: createId(),
-            ...payload,
-            active: true,
-            };
-
-            setDeductionTypes((current) => [
-            ...current,
-            newType,
-            ]);
-
-            return newType;
-        },
-
-        updateDeductionType: (id, updates) => {
-            setDeductionTypes((current) =>
-            current.map((item) =>
-                item.id === id
-                ? {
-                    ...item,
-                    ...updates,
-                    }
-                : item
-            )
-            );
-        },
-
-        deleteDeductionType: (id) => {
-            setDeductionTypes((current) =>
-            current.filter((item) => item.id !== id)
-            );
-        },
-
-        toggleDeductionType: (id) => {
-            setDeductionTypes((current) =>
-            current.map((item) =>
-                item.id === id
-                ? {
-                    ...item,
-                    active: !item.active,
-                    }
-                : item
-            )
-            );
-        },
-        }),
-        [deductionTypes]
-    );
-
-    return (
-        <DeductionTypeContext.Provider value={value}>
-        {children}
-        </DeductionTypeContext.Provider>
-    );
+  return (
+    <DeductionTypeContext.Provider value={value}>
+      {children}
+    </DeductionTypeContext.Provider>
+  );
 }
-
