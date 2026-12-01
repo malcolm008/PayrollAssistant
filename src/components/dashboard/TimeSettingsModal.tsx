@@ -80,10 +80,49 @@ interface TimeSettingsModalProps {
 }
 
 export function TimeSettingsModal({ onClose }: TimeSettingsModalProps) {
-    const { settings, saveSettings } = useTimeSettings();
+    const { settings, loading, error: loadError, saveSettings } = useTimeSettings();
 
+    if (loading) {
+        return (
+            <ModalShell title="Time settings" onClose={onClose} maxWidth="max-w-4xl">
+                <div className="py-16 text-center text-sm text-[var(--color-text-secondary)]">
+                    Loading…
+                </div>
+            </ModalShell>
+        );
+    }
+
+    if (loadError) {
+        return (
+            <ModalShell title="Time settings" onClose={onClose} maxWidth="max-w-4xl">
+                <div className="py-16 text-center">
+                    <FormError message={loadError} />
+                </div>
+            </ModalShell>
+        );
+    }
+
+    return (
+        <TimeSettingsEditor
+            settings={settings}
+            onSave={saveSettings}
+            onClose={onClose}
+        />
+    );
+}
+
+function TimeSettingsEditor({
+    settings,
+    onSave,
+    onClose,
+}: {
+    settings: TimeSettings;
+    onSave: (next: TimeSettings) => Promise<void>;
+    onClose: () => void;
+}) {
     const [draft, setDraft] = useState<TimeSettings>(settings);
     const [section, setSection] = useState<SectionId>("week");
+    const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
     const [saved, setSaved] = useState(false);
 
@@ -95,19 +134,24 @@ export function TimeSettingsModal({ onClose }: TimeSettingsModalProps) {
         setError("");
     };
 
-    const save = () => {
-        try {
-        saveSettings(draft);
-        setSaved(true);
+    const save = async () => {
+        if (saving) return;
+        setSaving(true);
         setError("");
+
+        try {
+            await onSave(draft);
+            setSaved(true);
         } catch (err) {
-        setError(err instanceof Error ? err.message : "Something went wrong.");
+            setError(err instanceof Error ? err.message : "Something went wrong.");
+        } finally {
+            setSaving(false);
         }
     };
 
     const restoreDefaults = () => {
         const confirmed = window.confirm(
-        "Restore every setting to its starting value? This also clears the public holidays and shifts you have added.",
+            "Restore every setting to its starting value? This also clears the public holidays and shifts you have added.",
         );
 
         if (!confirmed) return;
@@ -118,6 +162,7 @@ export function TimeSettingsModal({ onClose }: TimeSettingsModalProps) {
     };
 
     const requestClose = () => {
+        if (saving) return;
         if (dirty && !window.confirm("Discard your unsaved changes?")) return;
 
         onClose();
@@ -189,7 +234,8 @@ export function TimeSettingsModal({ onClose }: TimeSettingsModalProps) {
             <button
                 type="button"
                 onClick={restoreDefaults}
-                className="text-xs text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text)]"
+                disabled={saving}
+                className="text-xs text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-text)] disabled:opacity-50"
             >
                 Restore defaults
             </button>
@@ -199,11 +245,11 @@ export function TimeSettingsModal({ onClose }: TimeSettingsModalProps) {
                 {dirty ? "Unsaved changes" : saved ? "Saved" : ""}
                 </span>
 
-                <Button type="button" variant="ghost" onClick={requestClose}>
+                <Button type="button" variant="ghost" onClick={requestClose} disabled={saving}>
                 Close
                 </Button>
 
-                <Button type="button" onClick={save} disabled={!dirty}>
+                <Button type="button" onClick={save} loading={saving} disabled={!dirty || saving}>
                 Save settings
                 </Button>
             </div>
