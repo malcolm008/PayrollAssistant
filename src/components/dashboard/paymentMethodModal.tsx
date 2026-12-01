@@ -10,30 +10,62 @@ import {
   ModalShell,
   RowActions,
 } from "../ui/RecordModal";
-import {
-  usePaymentMethods,
-  type PaymentMethod,
-  type PaymentMethodInput,
-} from "../../hooks/usePaymentMethod";
+import { usePaymentMethods } from "../../hooks/usePaymentMethod";
+import type { PaymentMethod, PaymentMethodType } from "../../types/paymentMethod";
 
-const emptyForm: PaymentMethodInput = { name: "", active: true };
+interface PaymentMethodForm {
+  name: string;
+  type: PaymentMethodType;
+  active: boolean;
+}
+
+const emptyForm: PaymentMethodForm = {
+  name: "",
+  type: "bank",
+  active: true,
+};
+
+const TYPE_OPTIONS: { value: PaymentMethodType; label: string }[] = [
+  { value: "bank", label: "Bank Transfer" },
+  { value: "cash", label: "Cash" },
+  { value: "mobile_money", label: "Mobile Money" },
+  { value: "cheque", label: "Cheque" },
+  { value: "other", label: "Other" },
+];
+
+const toCode = (name: string) =>
+  name
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, "_")
+    .replace(/^_|_$/g, "")
+    .slice(0, 20);
 
 interface PaymentMethodsModalProps {
   onClose: () => void;
 }
 
 export function PaymentMethodsModal({ onClose }: PaymentMethodsModalProps) {
-  const { methods, addMethod, updateMethod, deleteMethod } =
-    usePaymentMethods();
+  const {
+    paymentMethods,
+    loading,
+    error: loadError,
+    addPaymentMethod,
+    updatePaymentMethod,
+    deletePaymentMethod,
+    togglePaymentMethod,
+  } = usePaymentMethods();
 
   // null shows the list, "new" and a record show the form.
   const [editing, setEditing] = useState<PaymentMethod | "new" | null>(null);
-  const [form, setForm] = useState<PaymentMethodInput>(emptyForm);
+  const [form, setForm] = useState<PaymentMethodForm>(emptyForm);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [listError, setListError] = useState("");
 
   const editingItem = typeof editing === "object" ? editing : null;
 
-  const activeCount = methods.filter((method) => method.active).length;
+  const activeCount = paymentMethods.filter((method) => method.active).length;
 
   const closeForm = () => {
     setEditing(null);
@@ -48,31 +80,93 @@ export function PaymentMethodsModal({ onClose }: PaymentMethodsModalProps) {
   };
 
   const openEdit = (method: PaymentMethod) => {
-    setForm({ name: method.name, active: method.active });
+    setForm({
+      name: method.name,
+      type: method.type,
+      active: method.active,
+    });
     setError("");
     setEditing(method);
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving) return;
+
+    const name = form.name.trim();
+    if (!name) {
+      setError("Enter a name.");
+      return;
+    }
+
+    const duplicate = paymentMethods.some(
+      (method) =>
+        method.name.toLowerCase() === name.toLowerCase() &&
+        method.id !== editingItem?.id,
+    );
+
+    if (duplicate) {
+      setError(`"${name}" already exists.`);
+      return;
+    }
+
+    setSaving(true);
     setError("");
 
     try {
       if (editingItem) {
-        updateMethod(editingItem.id, form);
+        await updatePaymentMethod(editingItem.id, {
+          name,
+          type: form.type,
+          active: form.active,
+        });
       } else {
-        addMethod(form);
+        await addPaymentMethod({
+          code: toCode(name),
+          name,
+          type: form.type,
+          description: "",
+          active: form.active,
+        });
       }
 
       closeForm();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggle = async (id: string) => {
+    setListError("");
+    try {
+      await togglePaymentMethod(id);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : "Failed to update status.");
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setListError("");
+    try {
+      await deletePaymentMethod(id);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : "Failed to delete payment method.");
     }
   };
 
   return (
     <ModalShell title="Payment methods" onClose={onClose} maxWidth="max-w-xl">
-      {editing === null ? (
+      {loading ? (
+        <div className="py-16 text-center text-sm text-[var(--color-text-secondary)]">
+          Loading…
+        </div>
+      ) : loadError ? (
+        <div className="py-16 text-center">
+          <FormError message={loadError} />
+        </div>
+      ) : editing === null ? (
         <div>
           <div className="flex justify-end">
             <Button onClick={openCreate}>
@@ -81,7 +175,13 @@ export function PaymentMethodsModal({ onClose }: PaymentMethodsModalProps) {
             </Button>
           </div>
 
-          {methods.length === 0 ? (
+          {listError && (
+            <div className="mt-4">
+              <FormError message={listError} />
+            </div>
+          )}
+
+          {paymentMethods.length === 0 ? (
             <div className="py-14 text-center">
               <p className="text-sm font-medium text-[var(--color-text)]">
                 No payment methods yet
@@ -93,7 +193,7 @@ export function PaymentMethodsModal({ onClose }: PaymentMethodsModalProps) {
             </div>
           ) : (
             <ul className="mt-4 divide-y divide-[var(--color-border)]">
-              {methods.map((method) => (
+              {paymentMethods.map((method) => (
                 <li
                   key={method.id}
                   className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3"
@@ -110,22 +210,23 @@ export function PaymentMethodsModal({ onClose }: PaymentMethodsModalProps) {
 
                   <ActiveCheckbox
                     checked={method.active}
-                    onChange={(active) => setForm((current) => ({ ...current, active }))}
+                    onChange={() => handleToggle(method.id)}
                   />
 
                   <RowActions
                     name={method.name}
                     onEdit={() => openEdit(method)}
-                    onDelete={() => deleteMethod(method.id)}
+                    onDelete={() => handleDelete(method.id)}
                   />
                 </li>
               ))}
             </ul>
           )}
 
-          {methods.length > 0 && (
+          {paymentMethods.length > 0 && (
             <p className="mt-5 text-xs text-[var(--color-text-muted)]">
-              {methods.length} {methods.length === 1 ? "method" : "methods"},{" "}
+              {paymentMethods.length}{" "}
+              {paymentMethods.length === 1 ? "method" : "methods"},{" "}
               {activeCount} active.
             </p>
           )}
@@ -146,6 +247,25 @@ export function PaymentMethodsModal({ onClose }: PaymentMethodsModalProps) {
               }
               placeholder="Bank transfer"
             />
+          </Field>
+
+          <Field label="Type">
+            <select
+              value={form.type}
+              onChange={(event) =>
+                setForm((current) => ({
+                  ...current,
+                  type: event.target.value as PaymentMethodType,
+                }))
+              }
+              className="h-10 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
+            >
+              {TYPE_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
           </Field>
 
           <label className="flex cursor-pointer items-start gap-3">
@@ -175,11 +295,11 @@ export function PaymentMethodsModal({ onClose }: PaymentMethodsModalProps) {
           <FormError message={error} />
 
           <div className="flex justify-end gap-2 border-t border-[var(--color-border)] pt-5">
-            <Button type="button" variant="ghost" onClick={closeForm}>
+            <Button type="button" variant="ghost" onClick={closeForm} disabled={saving}>
               Cancel
             </Button>
 
-            <Button type="submit">
+            <Button type="submit" loading={saving}>
               {editingItem ? "Save changes" : "Add method"}
             </Button>
           </div>

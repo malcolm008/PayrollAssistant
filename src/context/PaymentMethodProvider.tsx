@@ -1,87 +1,142 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+
+import { useAuth } from "../hooks/useAuth";
 import { PaymentMethodContext } from "./PaymentMethodContext";
 import type { PaymentMethod } from "../types/paymentMethod";
-import { PaymentMethods } from "../data/paymentMethods";
+import {
+  fetchPaymentMethods,
+  createPaymentMethod,
+  updatePaymentMethodRow,
+  deletePaymentMethodRow,
+} from "../services/financeSetup";
 
-const STORAGE_KEY = "payroll_payment_methods";
-
-function loadPaymentMethods(): PaymentMethod[] {
-    try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-
-        if (!stored) {
-            return PaymentMethods;
-        }
-
-        const parsed = JSON.parse(stored);
-
-        if (!Array.isArray(parsed)) {
-            return PaymentMethods;
-        }
-
-        return parsed;
-    } catch {
-        return PaymentMethods;
-    }
-}
+const byName = (a: PaymentMethod, b: PaymentMethod) =>
+  a.name.localeCompare(b.name);
 
 export function PaymentMethodProvider({
-    children,
+  children,
 }: {
-    children: ReactNode;
+  children: ReactNode;
 }) {
-    const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>(loadPaymentMethods);
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? null;
 
-    useEffect(() => {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(paymentMethods),);
-    }, [paymentMethods]);
+  const [paymentMethods, setPaymentMethods] = useState<PaymentMethod[]>([]);
+  const [loadedCompanyId, setLoadedCompanyId] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-    const addPaymentMethod = (
-        paymentMethod: Omit<PaymentMethod, "id">,
+  const loading = Boolean(companyId) && loadedCompanyId !== companyId;
+
+  useEffect(() => {
+    if (!companyId) return;
+
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const rows = await fetchPaymentMethods(companyId!);
+        if (!cancelled) {
+          setPaymentMethods(rows);
+          setError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load payment methods.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadedCompanyId(companyId);
+      }
+    }
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
+
+  const activeMethods = useMemo(
+    () => (companyId ? paymentMethods : []),
+    [companyId, paymentMethods],
+  );
+
+  const addPaymentMethod = useCallback(
+    async (paymentMethod: Omit<PaymentMethod, "id">) => {
+      if (!companyId) throw new Error("No active company selected.");
+      const created = await createPaymentMethod(companyId, paymentMethod);
+      setPaymentMethods((current) => [...current, created].sort(byName));
+    },
+    [companyId],
+  );
+
+  const updatePaymentMethod = useCallback(
+    async (
+      id: string,
+      updates: Partial<Omit<PaymentMethod, "id">>,
     ) => {
-        const newPaymentMethod: PaymentMethod = {
-            ...paymentMethod,
-            id: typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `PM-${Date.now()}`,
-        };
+      const updated = await updatePaymentMethodRow(id, updates);
+      setPaymentMethods((current) =>
+        current
+          .map((item) => (item.id === id ? updated : item))
+          .sort(byName),
+      );
+    },
+    [],
+  );
 
-        setPaymentMethods((current) => [
-            ...current,
-            newPaymentMethod,
-        ]);
-    };
+  const deletePaymentMethod = useCallback(async (id: string) => {
+    await deletePaymentMethodRow(id);
+    setPaymentMethods((current) => current.filter((item) => item.id !== id));
+  }, []);
 
-    const updatePaymentMethod = (
-        id: string,
-        updates: Partial<Omit<PaymentMethod, "id">>,
-    ) => {
-        setPaymentMethods((current) => current.map((paymentMethod) => paymentMethod.id === id ? {
-            ...paymentMethod,
-            ...updates,
-        }: paymentMethod));
-    };
+  const togglePaymentMethod = useCallback(
+    async (id: string) => {
+      const target = activeMethods.find((item) => item.id === id);
+      if (!target) return;
 
-    const deletePaymentMethod = (id: string) => {
-        setPaymentMethods((current) => current.filter((paymentMethod) => paymentMethod.id !== id));
-    };
+      const updated = await updatePaymentMethodRow(id, {
+        active: !target.active,
+      });
+      setPaymentMethods((current) =>
+        current.map((item) => (item.id === id ? updated : item)),
+      );
+    },
+    [activeMethods],
+  );
 
-    const togglePaymentMethod = (id: string) => {
-        setPaymentMethods((current) => current.map((paymentMethod) => paymentMethod.id === id ? {
-            ...paymentMethod,
-            active: !paymentMethod.active,
-        }: paymentMethod));
-    };
+  const value = useMemo(
+    () => ({
+      paymentMethods: activeMethods,
+      loading,
+      error,
+      addPaymentMethod,
+      updatePaymentMethod,
+      deletePaymentMethod,
+      togglePaymentMethod,
+    }),
+    [
+      activeMethods,
+      loading,
+      error,
+      addPaymentMethod,
+      updatePaymentMethod,
+      deletePaymentMethod,
+      togglePaymentMethod,
+    ],
+  );
 
-    const value = useMemo(() => ({
-        paymentMethods,
-        addPaymentMethod,
-        updatePaymentMethod,
-        deletePaymentMethod,
-        togglePaymentMethod,
-    }), [paymentMethods]);
-
-    return (
-        <PaymentMethodContext.Provider value={value}>
-        {children}
-        </PaymentMethodContext.Provider>
-    );
+  return (
+    <PaymentMethodContext.Provider value={value}>
+      {children}
+    </PaymentMethodContext.Provider>
+  );
 }
