@@ -25,6 +25,8 @@ const REPAYMENT_METHODS: RepaymentMethod[] = [
 export function AdvanceTypeModal({ onClose }: { onClose: () => void }) {
     const { 
         advanceTypes,
+        advanceTypesLoading,
+        advanceTypesError,
         createAdvanceType,
         updateAdvanceType,
         deleteAdvanceType,
@@ -38,6 +40,8 @@ export function AdvanceTypeModal({ onClose }: { onClose: () => void }) {
         codeHint="e.g. SALARY"
         nameHint="e.g. Salary Advance"
         items={advanceTypes}
+        loading={advanceTypesLoading}
+        error={advanceTypesError}
         blank={blankAdvance}
         stats={[
             { label: "Needs approval", test: (item) => item.requiresApproval },

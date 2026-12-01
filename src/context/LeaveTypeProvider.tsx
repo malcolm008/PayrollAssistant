@@ -1,118 +1,46 @@
-import {
-    useCallback,
-    useEffect,
-    useState,
-    type ReactNode,
-} from "react";
-import type { LeaveType } from "../types/leave";
-import { LeaveTypeContext } from "./LeaveTypeContext";
-import { DEFAULT_LEAVE_TYPES } from "../data/leave";
-
-const STORAGE_KEY = "payroll_leave_types";
-
-function createId() {
-  if (
-    typeof crypto !== "undefined" &&
-    typeof crypto.randomUUID === "function"
-  ) {
-    return `leave-${crypto.randomUUID()}`;
-  }
-
-  return `leave-${Date.now()}`;
-}
+import { useMemo, type ReactNode } from "react";
+import { LeaveTypeContext, type LeaveTypeContextValue } from "./LeaveTypeContext";
+import { useCompanyConfigList } from "../hooks/useCompanyConfigList";
+import { leaveTypeService } from "../services/payrollConfig";
 
 export function LeaveTypeProvider({
   children,
 }: {
   children: ReactNode;
 }) {
-  const [leaveTypes, setLeaveTypes] =
-    useState<LeaveType[]>(() => {
-      try {
-        const stored =
-          localStorage.getItem(STORAGE_KEY);
+  const {
+    items: leaveTypes,
+    loading,
+    error,
+    createItem,
+    updateItem,
+    deleteItem,
+    toggleItem,
+  } = useCompanyConfigList(leaveTypeService, "Failed to load leave types.");
 
-        if (stored) {
-          return JSON.parse(stored);
-        }
-      } catch {
-        // Ignore invalid localStorage data.
-      }
-
-      return DEFAULT_LEAVE_TYPES;
-    });
-
-  useEffect(() => {
-    localStorage.setItem(
-      STORAGE_KEY,
-      JSON.stringify(leaveTypes),
-    );
-  }, [leaveTypes]);
-
-  const createLeaveType = useCallback(
-    (leaveType: Omit<LeaveType, "id">) => {
-      setLeaveTypes((current) => [
-        ...current,
-        {
-          ...leaveType,
-          id: createId(),
-        },
-      ]);
-    },
-    [],
-  );
-
-  const updateLeaveType = useCallback(
-    (
-      id: string,
-      updates: Partial<LeaveType>,
-    ) => {
-      setLeaveTypes((current) =>
-        current.map((item) =>
-          item.id === id
-            ? { ...item, ...updates }
-            : item,
-        ),
-      );
-    },
-    [],
-  );
-
-  const deleteLeaveType = useCallback(
-    (id: string) => {
-      setLeaveTypes((current) =>
-        current.filter((item) => item.id !== id),
-      );
-    },
-    [],
-  );
-
-  const toggleLeaveType = useCallback(
-    (id: string) => {
-      setLeaveTypes((current) =>
-        current.map((item) =>
-          item.id === id
-            ? {
-                ...item,
-                active: !item.active,
-              }
-            : item,
-        ),
-      );
-    },
-    [],
+  const value = useMemo<LeaveTypeContextValue>(
+    () => ({
+      leaveTypes,
+      loading,
+      error,
+      createLeaveType: createItem,
+      updateLeaveType: updateItem,
+      deleteLeaveType: deleteItem,
+      toggleLeaveType: toggleItem,
+    }),
+    [
+      leaveTypes,
+      loading,
+      error,
+      createItem,
+      updateItem,
+      deleteItem,
+      toggleItem,
+    ],
   );
 
   return (
-    <LeaveTypeContext.Provider
-      value={{
-        leaveTypes,
-        createLeaveType,
-        updateLeaveType,
-        deleteLeaveType,
-        toggleLeaveType,
-      }}
-    >
+    <LeaveTypeContext.Provider value={value}>
       {children}
     </LeaveTypeContext.Provider>
   );

@@ -29,21 +29,22 @@ export interface CreateAdvanceInput {
 export type CreateAdvanceTypeInput = Omit<AdvanceType, "id">;
 
 export interface AdvanceContextValue {
-  // Advance type configuration
+  // Advance type configuration (Supabase-backed)
   advanceTypes: AdvanceType[];
+  advanceTypesLoading: boolean;
+  advanceTypesError: string;
 
   createAdvanceType: (
     data: CreateAdvanceTypeInput,
-  ) => AdvanceType;
+  ) => Promise<AdvanceType>;
 
   updateAdvanceType: (
     id: string,
     updates: Partial<CreateAdvanceTypeInput>,
-  ) => void;
+  ) => Promise<void>;
 
-  deleteAdvanceType: (id: string) => void;
-
-  toggleAdvanceType: (id: string) => void;
+  deleteAdvanceType: (id: string) => Promise<void>;
+  toggleAdvanceType: (id: string) => Promise<void>;
 
   // Employee advance transactions
   advances: AdvanceRecord[];

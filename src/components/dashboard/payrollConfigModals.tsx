@@ -267,6 +267,8 @@ const blankLeave: LeaveDraft = {
 export function LeaveTypesModal({ onClose }: ModalProps) {
   const {
     leaveTypes,
+    loading,
+    error,
     createLeaveType,
     updateLeaveType,
     deleteLeaveType,
@@ -280,6 +282,8 @@ export function LeaveTypesModal({ onClose }: ModalProps) {
       codeHint="e.g. ANNUAL"
       nameHint="e.g. Annual Leave"
       items={leaveTypes}
+      loading={loading}
+      error={error}
       blank={blankLeave}
       stats={[
         { label: "Paid", test: (item) => item.calculation === "Paid" },
@@ -370,6 +374,8 @@ const blankLoan: LoanDraft = {
 export function LoanTypesModal({ onClose }: ModalProps) {
   const {
     loanTypes,
+    loading,
+    error,
     createLoanType,
     updateLoanType,
     deleteLoanType,
@@ -383,6 +389,8 @@ export function LoanTypesModal({ onClose }: ModalProps) {
       codeHint="e.g. STAFF"
       nameHint="e.g. Staff Loan"
       items={loanTypes}
+      loading={loading}
+      error={error}
       blank={blankLoan}
       stats={[
         { label: "Needs approval", test: (item) => item.requiresApproval },
