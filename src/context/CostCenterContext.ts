@@ -2,20 +2,14 @@ import { createContext } from "react";
 import type { CostCenter } from "../types/costCenter";
 
 export interface CostCenterContextValue {
-    costCenters: CostCenter[];
+  costCenters: CostCenter[];
+  loading: boolean;
+  error: string;
 
-    addCostCenter: (
-        costCenter: Omit<CostCenter, "id">
-    ) => void;
-
-    updateCostCenter: (
-        id: string,
-        costCenter: Omit<CostCenter, "id">
-    ) => void;
-
-    deleteCostCenter: (id: string) => void;
-
-    toggleCostCenterStatus: (id: string) => void;
+  addCostCenter: (costCenter: Omit<CostCenter, "id">) => Promise<void>;
+  updateCostCenter: (id: string, costCenter: Omit<CostCenter, "id">) => Promise<void>;
+  deleteCostCenter: (id: string) => Promise<void>;
+  toggleCostCenterStatus: (id: string) => Promise<void>;
 }
 
 export const CostCenterContext = createContext<CostCenterContextValue | undefined>(undefined);

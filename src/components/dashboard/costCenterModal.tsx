@@ -3,7 +3,15 @@ import { Plus, Search } from "lucide-react";
 
 import { Button } from "../ui/Button";
 import { Input } from "../ui/Input";
-import { ActiveT, Field, FormError, ModalShell, RowActions, inputClass, StatusTabs } from "../ui/RecordModal";
+import {
+  ActiveT,
+  Field,
+  FormError,
+  ModalShell,
+  RowActions,
+  inputClass,
+  StatusTabs,
+} from "../ui/RecordModal";
 import { matchesStatus, type StatusFilter } from "../../types/costCenter";
 import { useCostCenters } from "../../hooks/useCostCenters";
 import type { CostCenter } from "../../types/costCenter";
@@ -29,6 +37,8 @@ interface CostCentersModalProps {
 export function CostCentersModal({ onClose }: CostCentersModalProps) {
   const {
     costCenters,
+    loading,
+    error: loadError,
     addCostCenter,
     updateCostCenter,
     deleteCostCenter,
@@ -41,7 +51,9 @@ export function CostCentersModal({ onClose }: CostCentersModalProps) {
   // null shows the list, "new" and a record show the form.
   const [editing, setEditing] = useState<CostCenter | "new" | null>(null);
   const [form, setForm] = useState<CostCenterForm>(emptyForm);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [listError, setListError] = useState("");
 
   const editingItem = typeof editing === "object" ? editing : null;
 
@@ -81,8 +93,9 @@ export function CostCentersModal({ onClose }: CostCentersModalProps) {
     setError("");
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving) return;
 
     const code = form.code.trim();
     const name = form.name.trim();
@@ -106,18 +119,53 @@ export function CostCentersModal({ onClose }: CostCentersModalProps) {
 
     const payload = { code, name, description, active: form.active };
 
-    if (editingItem) {
-      updateCostCenter(editingItem.id, payload);
-    } else {
-      addCostCenter(payload);
-    }
+    setSaving(true);
+    setError("");
 
-    closeForm();
+    try {
+      if (editingItem) {
+        await updateCostCenter(editingItem.id, payload);
+      } else {
+        await addCostCenter(payload);
+      }
+
+      closeForm();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggle = async (id: string) => {
+    setListError("");
+    try {
+      await toggleCostCenterStatus(id);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : "Failed to update status.");
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setListError("");
+    try {
+      await deleteCostCenter(id);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : "Failed to delete cost center.");
+    }
   };
 
   return (
     <ModalShell title="Cost centers" onClose={onClose}>
-      {editing === null ? (
+      {loading ? (
+        <div className="py-16 text-center text-sm text-[var(--color-text-secondary)]">
+          Loading…
+        </div>
+      ) : loadError ? (
+        <div className="py-16 text-center">
+          <FormError message={loadError} />
+        </div>
+      ) : editing === null ? (
         <div>
           {/* Toolbar */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -144,6 +192,12 @@ export function CostCentersModal({ onClose }: CostCentersModalProps) {
               </Button>
             </div>
           </div>
+
+          {listError && (
+            <div className="mt-4">
+              <FormError message={listError} />
+            </div>
+          )}
 
           {/* List */}
           {filtered.length === 0 ? (
@@ -193,13 +247,13 @@ export function CostCentersModal({ onClose }: CostCentersModalProps) {
 
                   <ActiveT
                     active={item.active}
-                    onToggle={() => toggleCostCenterStatus(item.id)}
+                    onToggle={() => handleToggle(item.id)}
                   />
 
                   <RowActions
                     name={item.name}
                     onEdit={() => openEdit(item)}
-                    onDelete={() => deleteCostCenter(item.id)}
+                    onDelete={() => handleDelete(item.id)}
                   />
                 </li>
               ))}
@@ -283,11 +337,11 @@ export function CostCentersModal({ onClose }: CostCentersModalProps) {
           <FormError message={error} />
 
           <div className="flex justify-end gap-2 border-t border-[var(--color-border)] pt-5">
-            <Button type="button" variant="ghost" onClick={closeForm}>
+            <Button type="button" variant="ghost" onClick={closeForm} disabled={saving}>
               Cancel
             </Button>
 
-            <Button type="submit">
+            <Button type="submit" loading={saving}>
               {editingItem ? "Save changes" : "Create cost center"}
             </Button>
           </div>

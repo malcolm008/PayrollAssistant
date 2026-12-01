@@ -1,113 +1,135 @@
 import {
-    useState,
-    useEffect,
-    useMemo,
-    useCallback,
-    type ReactNode,
+  useState,
+  useEffect,
+  useMemo,
+  useCallback,
+  type ReactNode,
 } from "react";
 
+import { useAuth } from "../hooks/useAuth";
 import type { GLAccount } from "../types/glAccount";
 import { GLAccountContext } from "./GLAccountContext";
+import {
+  fetchGLAccounts,
+  createGLAccount,
+  updateGLAccountRow,
+  deleteGLAccountRow,
+} from "../services/financeSetup";
 
-const STORAGE_KEY = "payroll_gl_accounts";
-
-function normalizeAccount(account: Partial<GLAccount>): GLAccount {
-    return {
-        id: account.id ?? crypto.randomUUID(),
-        accountNumber: account.accountNumber ?? "",
-        description: account.description ?? "",
-        debit: Number(account.debit ?? 0),
-        credit: Number(account.credit ?? 0),
-        active: account.active ?? true,
-    };
-}
-
-function loadAccounts(): GLAccount[] {
-    try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-
-        if (!stored) {
-            return [];
-        }
-
-        const parsed = JSON.parse(stored);
-
-        if (!Array.isArray(parsed)) {
-            return [];
-        }
-
-        return parsed.map(normalizeAccount);
-    } catch {
-        return [];
-    }
-}
+const byAccountNumber = (a: GLAccount, b: GLAccount) =>
+  a.accountNumber.localeCompare(b.accountNumber);
 
 export function GLAccountProvider({
-    children,
+  children,
 }: {
-    children: ReactNode;
+  children: ReactNode;
 }) {
-    const [accounts, setAccounts] = useState<GLAccount[]>(loadAccounts);
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? null;
 
-    useEffect(() => {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(accounts));
-    }, [accounts]);
+  const [accounts, setAccounts] = useState<GLAccount[]>([]);
+  const [loadedCompanyId, setLoadedCompanyId] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-    const addAccount  = useCallback(
-        (account: Omit<GLAccount, "id">) => {
-            const newAccount: GLAccount = {
-                ...account,
-                id: crypto.randomUUID(),
-                debit: Number(account.debit || 0),
-                credit: Number(account.credit || 0),
-            };
+  const loading = Boolean(companyId) && loadedCompanyId !== companyId;
 
-            setAccounts((current) => [...current, newAccount]);
-        }, []
-    );
+  useEffect(() => {
+    if (!companyId) return;
 
-    const updateAccount = useCallback(
-        (id: string, account: Omit<GLAccount, "id">) => {
-            setAccounts((current) => current.map((item) => item.id === id ? {
-                ...account,
-                id,
-                debit: Number(account.debit || 0),
-                credit: Number(account.credit || 0),
-            }: item));
-        }, []
-    );
+    let cancelled = false;
 
-    const deleteAccount = useCallback((id: string) => {
-        setAccounts((current) => current.filter((item) => item.id !== id));
-    }, []);
+    async function load() {
+      try {
+        const rows = await fetchGLAccounts(companyId!);
+        if (!cancelled) {
+          setAccounts(rows);
+          setError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load GL accounts.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadedCompanyId(companyId);
+      }
+    }
 
-    const toggleAccountStatus = useCallback((id: string) => {
-        setAccounts((current) => current.map((item) => item.id === id ? {
-            ...item,
-            active: !item.active,
-        }: item));
-    }, []);
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
 
-    const value = useMemo(
-        () => ({
-        accounts,
-        addAccount,
-        updateAccount,
-        deleteAccount,
-        toggleAccountStatus,
-        }),
-        [
-        accounts,
-        addAccount,
-        updateAccount,
-        deleteAccount,
-        toggleAccountStatus,
-        ]
-    );
+  const activeAccounts = useMemo(
+    () => (companyId ? accounts : []),
+    [companyId, accounts],
+  );
 
-    return (
-        <GLAccountContext.Provider value={value}>
-        {children}
-        </GLAccountContext.Provider>
-    );
+  const addAccount = useCallback(
+    async (account: Omit<GLAccount, "id">) => {
+      if (!companyId) throw new Error("No active company selected.");
+      const created = await createGLAccount(companyId, account);
+      setAccounts((current) => [...current, created].sort(byAccountNumber));
+    },
+    [companyId],
+  );
+
+  const updateAccount = useCallback(
+    async (id: string, account: Omit<GLAccount, "id">) => {
+      const updated = await updateGLAccountRow(id, account);
+      setAccounts((current) =>
+        current
+          .map((item) => (item.id === id ? updated : item))
+          .sort(byAccountNumber),
+      );
+    },
+    [],
+  );
+
+  const deleteAccount = useCallback(async (id: string) => {
+    await deleteGLAccountRow(id);
+    setAccounts((current) => current.filter((item) => item.id !== id));
+  }, []);
+
+  const toggleAccountStatus = useCallback(
+    async (id: string) => {
+      const target = activeAccounts.find((item) => item.id === id);
+      if (!target) return;
+
+      const updated = await updateGLAccountRow(id, { active: !target.active });
+      setAccounts((current) =>
+        current.map((item) => (item.id === id ? updated : item)),
+      );
+    },
+    [activeAccounts],
+  );
+
+  const value = useMemo(
+    () => ({
+      accounts: activeAccounts,
+      loading,
+      error,
+      addAccount,
+      updateAccount,
+      deleteAccount,
+      toggleAccountStatus,
+    }),
+    [
+      activeAccounts,
+      loading,
+      error,
+      addAccount,
+      updateAccount,
+      deleteAccount,
+      toggleAccountStatus,
+    ],
+  );
+
+  return (
+    <GLAccountContext.Provider value={value}>
+      {children}
+    </GLAccountContext.Provider>
+  );
 }

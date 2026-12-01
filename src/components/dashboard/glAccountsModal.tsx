@@ -62,6 +62,8 @@ interface GLAccountsModalProps {
 export function GLAccountsModal({ onClose }: GLAccountsModalProps) {
   const {
     accounts,
+    loading,
+    error: loadError,
     addAccount,
     updateAccount,
     deleteAccount,
@@ -74,7 +76,9 @@ export function GLAccountsModal({ onClose }: GLAccountsModalProps) {
   // null shows the list, "new" and a record show the form.
   const [editing, setEditing] = useState<GLAccount | "new" | null>(null);
   const [form, setForm] = useState<AccountForm>(emptyForm);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [listError, setListError] = useState("");
 
   const editingItem = typeof editing === "object" ? editing : null;
 
@@ -117,8 +121,9 @@ export function GLAccountsModal({ onClose }: GLAccountsModalProps) {
     setError("");
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving) return;
 
     const accountNumber = form.accountNumber.trim();
     const description = form.description.trim();
@@ -147,18 +152,53 @@ export function GLAccountsModal({ onClose }: GLAccountsModalProps) {
       active: form.active,
     };
 
-    if (editingItem) {
-      updateAccount(editingItem.id, payload);
-    } else {
-      addAccount(payload);
-    }
+    setSaving(true);
+    setError("");
 
-    closeForm();
+    try {
+      if (editingItem) {
+        await updateAccount(editingItem.id, payload);
+      } else {
+        await addAccount(payload);
+      }
+
+      closeForm();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggle = async (id: string) => {
+    setListError("");
+    try {
+      await toggleAccountStatus(id);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : "Failed to update status.");
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setListError("");
+    try {
+      await deleteAccount(id);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : "Failed to delete GL account.");
+    }
   };
 
   return (
     <ModalShell title="General ledger accounts" onClose={onClose}>
-      {editing === null ? (
+      {loading ? (
+        <div className="py-16 text-center text-sm text-[var(--color-text-secondary)]">
+          Loading…
+        </div>
+      ) : loadError ? (
+        <div className="py-16 text-center">
+          <FormError message={loadError} />
+        </div>
+      ) : editing === null ? (
         <div>
           {/* Toolbar */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -185,6 +225,12 @@ export function GLAccountsModal({ onClose }: GLAccountsModalProps) {
               </Button>
             </div>
           </div>
+
+          {listError && (
+            <div className="mt-4">
+              <FormError message={listError} />
+            </div>
+          )}
 
           {/* List */}
           {filtered.length === 0 ? (
@@ -237,13 +283,13 @@ export function GLAccountsModal({ onClose }: GLAccountsModalProps) {
 
                   <ActiveT
                     active={account.active}
-                    onToggle={() => toggleAccountStatus(account.id)}
+                    onToggle={() => handleToggle(account.id)}
                   />
 
                   <RowActions
                     name={account.accountNumber}
                     onEdit={() => openEdit(account)}
-                    onDelete={() => deleteAccount(account.id)}
+                    onDelete={() => handleDelete(account.id)}
                   />
                 </li>
               ))}
@@ -353,11 +399,11 @@ export function GLAccountsModal({ onClose }: GLAccountsModalProps) {
           <FormError message={error} />
 
           <div className="flex justify-end gap-2 border-t border-[var(--color-border)] pt-5">
-            <Button type="button" variant="ghost" onClick={closeForm}>
+            <Button type="button" variant="ghost" onClick={closeForm} disabled={saving}>
               Cancel
             </Button>
 
-            <Button type="submit">
+            <Button type="submit" loading={saving}>
               {editingItem ? "Save changes" : "Create account"}
             </Button>
           </div>
