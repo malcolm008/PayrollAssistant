@@ -1,80 +1,129 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
-export interface CompanyBankAccount {
-    id: string;
-    accountNumber: string;
-    bankName: string;
-    branch: string;
-    address: string;
-    accountName: string;
-    currency: string;
-}
+import { useAuth } from "./useAuth";
+import {
+  fetchCompanyBankAccounts,
+  createCompanyBankAccount,
+  updateCompanyBankAccount,
+  deleteCompanyBankAccount,
+  type CompanyBankAccount,
+  type CompanyBankAccountInput,
+} from "../services/financeSetup";
 
-export type CompanyBankAccountInput = Omit<CompanyBankAccount, "id">;
+export type { CompanyBankAccount, CompanyBankAccountInput };
 
-const STORAGE_KEY = "payroll_company_bank_accounts";
-
-function load(): CompanyBankAccount[] {
-    try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        const parsed = saved ? JSON.parse(saved) : [];
-
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
-}
+const byBankAndAccount = (a: CompanyBankAccount, b: CompanyBankAccount) =>
+  a.bankName.localeCompare(b.bankName) ||
+  a.accountNumber.localeCompare(b.accountNumber);
 
 export function useCompanyBankAccounts() {
-    const [accounts, setAccounts] = useState<CompanyBankAccount[]>(load);
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? null;
 
-    useEffect(() => {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(accounts));
-    }, [accounts]);
+  const [accounts, setAccounts] = useState<CompanyBankAccount[]>([]);
+  const [loadedCompanyId, setLoadedCompanyId] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-    const clean = (
-        input: CompanyBankAccountInput,
-        ignoreId?: string,
-    ): CompanyBankAccountInput => {
-        const cleaned = {
-            accountNumber: input.accountNumber.trim(),
-            bankName: input.bankName.trim(),
-            branch: input.branch.trim(),
-            address: input.address.trim(),
-            accountName: input.accountName.trim(),
-            currency: input.currency,
-        };
+  const loading = Boolean(companyId) && loadedCompanyId !== companyId;
 
-        if (!cleaned.bankName) throw new Error("Enter the bank name.");
-        if (!cleaned.accountName) throw new Error("Enter the account name.");
-        if (!cleaned.accountNumber) throw new Error("Enter the account number.");
+  useEffect(() => {
+    if (!companyId) return;
 
-        const duplicate = accounts.some((account) => account.id !== ignoreId && account.accountNumber.toLowerCase() === cleaned.accountNumber.toLowerCase() && account.bankName.toLowerCase() === cleaned.bankName.toLowerCase());
+    let cancelled = false;
 
-        if (duplicate) {
-            throw new Error(
-                `Account ${cleaned.accountNumber} at ${cleaned.bankName} is already recorded.`,
-            );
+    async function load() {
+      try {
+        const rows = await fetchCompanyBankAccounts(companyId!);
+        if (!cancelled) {
+          setAccounts(rows);
+          setError("");
         }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load company bank accounts.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadedCompanyId(companyId);
+      }
+    }
 
-        return cleaned;
+    load();
+    return () => {
+      cancelled = true;
     };
+  }, [companyId]);
 
-    const addAccount = (input: CompanyBankAccountInput) => {
-        const cleaned = clean(input);
+  const validate = useCallback(
+    (input: CompanyBankAccountInput, ignoreId?: string): CompanyBankAccountInput => {
+      const cleaned: CompanyBankAccountInput = {
+        accountNumber: input.accountNumber.trim(),
+        bankName:      input.bankName.trim(),
+        branch:        input.branch.trim(),
+        address:       input.address.trim(),
+        accountName:   input.accountName.trim(),
+        currency:      input.currency,
+      };
 
-        setAccounts((current) => [...current, { id: crypto.randomUUID(), ...cleaned }]);
-    };
+      if (!cleaned.bankName) throw new Error("Enter the bank name.");
+      if (!cleaned.accountName) throw new Error("Enter the account name.");
+      if (!cleaned.accountNumber) throw new Error("Enter the account number.");
 
-    const updateAccount = (id: string, input: CompanyBankAccountInput) => {
-        const cleaned = clean(input, id);
+      const duplicate = accounts.some(
+        (account) =>
+          account.id !== ignoreId &&
+          account.accountNumber.toLowerCase() === cleaned.accountNumber.toLowerCase() &&
+          account.bankName.toLowerCase() === cleaned.bankName.toLowerCase(),
+      );
 
-        setAccounts((current) => current.map((account) => account.id === id ? { ...account, ...cleaned } : account));
-    };
+      if (duplicate) {
+        throw new Error(
+          `Account ${cleaned.accountNumber} at ${cleaned.bankName} is already recorded.`,
+        );
+      }
 
-    const deleteAccount = (id: string) => {
-        setAccounts((current) => current.filter((account) => account.id !== id));
-    };
+      return cleaned;
+    },
+    [accounts],
+  );
 
-    return { accounts, addAccount, updateAccount, deleteAccount };
+  const addAccount = useCallback(
+    async (input: CompanyBankAccountInput) => {
+      if (!companyId) throw new Error("No active company selected.");
+      const cleaned = validate(input);
+      const created = await createCompanyBankAccount(companyId, cleaned);
+      setAccounts((current) => [...current, created].sort(byBankAndAccount));
+    },
+    [companyId, validate],
+  );
+
+  const updateAccount = useCallback(
+    async (id: string, input: CompanyBankAccountInput) => {
+      const cleaned = validate(input, id);
+      const updated = await updateCompanyBankAccount(id, cleaned);
+      setAccounts((current) =>
+        current
+          .map((account) => (account.id === id ? updated : account))
+          .sort(byBankAndAccount),
+      );
+    },
+    [validate],
+  );
+
+  const deleteAccount = useCallback(async (id: string) => {
+    await deleteCompanyBankAccount(id);
+    setAccounts((current) => current.filter((account) => account.id !== id));
+  }, []);
+
+  return {
+    accounts,
+    loading,
+    error,
+    addAccount,
+    updateAccount,
+    deleteAccount,
+  };
 }
