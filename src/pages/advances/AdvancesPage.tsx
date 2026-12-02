@@ -1,56 +1,32 @@
-import {
-  CheckCircle2,
-  ChevronDown,
-  Clock3,
-  Eye,
-  Filter,
-  MoreHorizontal,
-  Plus,
-  Search,
-  WalletCards,
-  XCircle,
-} from "lucide-react";
 import { useMemo, useState } from "react";
+import { Plus, Search } from "lucide-react";
 
+import { Button } from "../../components/ui/Button";
+import { Input } from "../../components/ui/Input";
+import { FormError, inputClass } from "../../components/ui/RecordModal";
 import { useAdvances } from "../../hooks/useAdvances";
-import type {
-  AdvanceRecord,
-  AdvanceStatus,
-} from "../../types/advance";
+import { useAuth } from "../../hooks/useAuth";
+import { usePayrollPeriod } from "../../hooks/usePayrollPeriod";
+import { hasModuleAccess } from "../../lib/permissions";
+import type { AdvanceRecord, AdvanceStatus } from "../../types/advance";
 
-import AdvanceApproval from "./AdvanceApproval";
 import AdvanceDetails from "./AdvanceDetails";
 import AdvanceForm from "./AdvanceForm";
 import AdvanceRepayment from "./AdvanceRepayment";
 
-type AdvanceTab =
-  | "register"
-  | "new"
-  | "approval"
-  | "repayment";
+type AdvanceView = "register" | "new" | "repayment";
 
-const currencyFormatter = new Intl.NumberFormat(
-  "en-TZ",
-  {
+const formatTZS = (value: number) =>
+  new Intl.NumberFormat("en-TZ", {
     style: "currency",
     currency: "TZS",
     maximumFractionDigits: 0,
-  },
-);
-
-function formatCurrency(value: number) {
-  return currencyFormatter.format(value);
-}
+  }).format(value || 0);
 
 function formatDate(date: string) {
   if (!date) return "—";
-
   const parsed = new Date(date);
-
-  if (Number.isNaN(parsed.getTime())) {
-    return date;
-  }
-
+  if (Number.isNaN(parsed.getTime())) return date;
   return parsed.toLocaleDateString("en-GB", {
     day: "2-digit",
     month: "short",
@@ -58,176 +34,68 @@ function formatDate(date: string) {
   });
 }
 
-function getStatusClass(status: AdvanceStatus) {
-  switch (status) {
-    case "Draft":
-      return {
-        background: "var(--color-surface-hover)",
-        color: "var(--color-text-secondary)",
-      };
+const statusTone: Record<AdvanceStatus, string> = {
+  "Draft":
+    "bg-[var(--color-surface-hover)] text-[var(--color-text-secondary)]",
+  "Pending Approval":
+    "bg-[var(--color-warning)]/10 text-[var(--color-warning)]",
+  "Approved":
+    "bg-[var(--color-info)]/10 text-[var(--color-info)]",
+  "Paid":
+    "bg-[var(--color-brand-soft)] text-[var(--color-brand)]",
+  "Partially Recovered":
+    "bg-[var(--color-brand-soft)] text-[var(--color-brand)]",
+  "Fully Recovered":
+    "bg-[var(--color-success)]/10 text-[var(--color-success)]",
+  "Rejected":
+    "bg-[var(--color-danger)]/10 text-[var(--color-danger)]",
+  "Cancelled":
+    "bg-[var(--color-surface-hover)] text-[var(--color-text-muted)]",
+};
 
-    case "Pending Approval":
-      return {
-        background: "var(--color-brand-soft)",
-        color: "var(--color-brand)",
-      };
-
-    case "Approved":
-      return {
-        background: "var(--color-info)",
-        color: "white",
-      };
-
-    case "Paid":
-      return {
-        background: "var(--color-success)",
-        color: "white",
-      };
-
-    case "Partially Recovered":
-      return {
-        background: "var(--color-brand-soft)",
-        color: "var(--color-brand)",
-      };
-
-    case "Fully Recovered":
-      return {
-        background: "var(--color-success)",
-        color: "white",
-      };
-
-    case "Rejected":
-      return {
-        background: "var(--color-danger)",
-        color: "white",
-      };
-
-    case "Cancelled":
-      return {
-        background: "var(--color-surface-hover)",
-        color: "var(--color-text-muted)",
-      };
-
-    default:
-      return {
-        background: "var(--color-surface-hover)",
-        color: "var(--color-text-secondary)",
-      };
-  }
-}
-
-function StatusBadge({
-  status,
-}: {
-  status: AdvanceStatus;
-}) {
-  const style = getStatusClass(status);
-
-  return (
-    <span
-      className="inline-flex items-center rounded-full px-2.5 py-1 text-xs font-medium"
-      style={{
-        backgroundColor: style.background,
-        color: style.color,
-      }}
-    >
-      {status}
-    </span>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  icon,
-  description,
-}: {
-  label: string;
-  value: string;
-  icon: React.ReactNode;
-  description: string;
-}) {
-  return (
-    <div
-      className="rounded-xl border p-5"
-      style={{
-        backgroundColor: "var(--color-surface)",
-        borderColor: "var(--color-border)",
-      }}
-    >
-      <div className="flex items-start justify-between">
-        <div>
-          <p
-            className="text-sm"
-            style={{
-              color: "var(--color-text-secondary)",
-            }}
-          >
-            {label}
-          </p>
-
-          <p
-            className="mt-2 text-2xl font-semibold tracking-tight"
-            style={{
-              color: "var(--color-text)",
-            }}
-          >
-            {value}
-          </p>
-        </div>
-
-        <div
-          className="flex h-10 w-10 items-center justify-center rounded-lg"
-          style={{
-            backgroundColor:
-              "var(--color-brand-soft)",
-            color: "var(--color-brand)",
-          }}
-        >
-          {icon}
-        </div>
-      </div>
-
-      <p
-        className="mt-3 text-xs"
-        style={{
-          color: "var(--color-text-muted)",
-        }}
-      >
-        {description}
-      </p>
-    </div>
-  );
-}
+const ALL_STATUSES: AdvanceStatus[] = [
+  "Draft",
+  "Pending Approval",
+  "Approved",
+  "Paid",
+  "Partially Recovered",
+  "Fully Recovered",
+  "Rejected",
+  "Cancelled",
+];
 
 export function AdvancesPage() {
-  const { advances, updateAdvanceStatus } =
-    useAdvances();
+  const { user } = useAuth();
+  const canManage = hasModuleAccess(user, "payroll", 3);
+  const { activePeriod } = usePayrollPeriod();
 
-  const [activeTab, setActiveTab] =
-    useState<AdvanceTab>("register");
+  const {
+    advances,
+    advancesLoading,
+    advancesError,
+    advanceTypes,
+    updateAdvanceStatus,
+  } = useAdvances();
 
+  const [view, setView] = useState<AdvanceView>("register");
+  const [repayAdvanceId, setRepayAdvanceId] = useState("");
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] =
-    useState<AdvanceStatus | "All">("All");
-  const [typeFilter, setTypeFilter] =
-    useState<string>("All");
+  const [statusFilter, setStatusFilter] = useState<AdvanceStatus | "All">("All");
+  const [typeFilter, setTypeFilter] = useState<string>("All");
+  const [selectedAdvanceId, setSelectedAdvanceId] = useState<string | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState("");
 
-  const [selectedAdvance, setSelectedAdvance] =
-    useState<AdvanceRecord | null>(null);
-
-  const [openMenu, setOpenMenu] =
-    useState<string | null>(null);
-
-  const advanceTypes = useMemo(() => {
-    return Array.from(
-      new Set(
-        advances.map(
-          (advance) => advance.type,
-        ),
-      ),
+  // Draw type filter options from configured Advance Types + any historical records
+  const typeOptions = useMemo(() => {
+    const names = new Set<string>(
+      advanceTypes.filter((item) => item.active).map((item) => item.name),
     );
-  }, [advances]);
+    for (const advance of advances) {
+      if (advance.type) names.add(advance.type);
+    }
+    return Array.from(names).sort((a, b) => a.localeCompare(b));
+  }, [advanceTypes, advances]);
 
   const filteredAdvances = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -235,874 +103,409 @@ export function AdvancesPage() {
     return advances.filter((advance) => {
       const matchesSearch =
         !query ||
-        advance.id
-          .toLowerCase()
-          .includes(query) ||
-        advance.employeeName
-          .toLowerCase()
-          .includes(query) ||
-        advance.employeeNumber
-          .toLowerCase()
-          .includes(query) ||
-        advance.department
-          .toLowerCase()
-          .includes(query) ||
-        advance.type
-          .toLowerCase()
-          .includes(query);
+        advance.advanceCode.toLowerCase().includes(query) ||
+        advance.employeeName.toLowerCase().includes(query) ||
+        advance.employeeNumber.toLowerCase().includes(query) ||
+        advance.department.toLowerCase().includes(query) ||
+        advance.type.toLowerCase().includes(query);
 
       const matchesStatus =
-        statusFilter === "All" ||
-        advance.status === statusFilter;
-
+        statusFilter === "All" || advance.status === statusFilter;
       const matchesType =
-        typeFilter === "All" ||
-        advance.type === typeFilter;
+        typeFilter === "All" || advance.type === typeFilter;
 
-      return (
-        matchesSearch &&
-        matchesStatus &&
-        matchesType
-      );
+      return matchesSearch && matchesStatus && matchesType;
     });
-  }, [
-    advances,
-    search,
-    statusFilter,
-    typeFilter,
-  ]);
+  }, [advances, search, statusFilter, typeFilter]);
 
   const totalAdvanced = useMemo(
-    () =>
-      advances.reduce(
-        (sum, advance) =>
-          sum + advance.amount,
-        0,
-      ),
+    () => advances.reduce((sum, item) => sum + item.amount, 0),
     [advances],
   );
-
   const totalRecovered = useMemo(
+    () => advances.reduce((sum, item) => sum + item.recovered, 0),
+    [advances],
+  );
+  const totalOutstanding = Math.max(totalAdvanced - totalRecovered, 0);
+  const recoverableCount = useMemo(
     () =>
-      advances.reduce(
-        (sum, advance) =>
-          sum + advance.recovered,
-        0,
-      ),
+      advances.filter(
+        (item) =>
+          item.recovered < item.amount &&
+          ["Paid", "Partially Recovered"].includes(item.status),
+      ).length,
     [advances],
   );
 
-  const totalOutstanding =
-    totalAdvanced - totalRecovered;
+  const selectedAdvance =
+    advances.find((item) => item.id === selectedAdvanceId) ?? null;
 
-  const pendingApproval = advances.filter(
-    (advance) =>
-      advance.status === "Pending Approval",
-  ).length;
-
-  const handleOpenAdvance = (
+  const runStatusUpdate = async (
     advance: AdvanceRecord,
+    nextStatus: AdvanceStatus,
   ) => {
-    setSelectedAdvance(advance);
-    setOpenMenu(null);
+    if (busyId || !canManage) return;
+    setBusyId(advance.id);
+    setActionError("");
+    try {
+      await updateAdvanceStatus(advance.id, nextStatus);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Failed to update advance status.",
+      );
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  const handleMarkAsPaid = (
-    advance: AdvanceRecord,
-  ) => {
-    updateAdvanceStatus(
-      advance.id,
-      "Paid",
-    );
-
-    setOpenMenu(null);
+  const openRepaymentFor = (advanceId = "") => {
+    setRepayAdvanceId(advanceId);
+    setView("repayment");
   };
-
-  const handleCancel = (
-    advance: AdvanceRecord,
-  ) => {
-    updateAdvanceStatus(
-      advance.id,
-      "Cancelled",
-    );
-
-    setOpenMenu(null);
-  };
-
-  const tabs = [
-    {
-      id: "register" as const,
-      label: "Register",
-      count: advances.length,
-    },
-    {
-      id: "new" as const,
-      label: "New Advance",
-    },
-    {
-      id: "approval" as const,
-      label: "Approval",
-      count: pendingApproval,
-    },
-    {
-      id: "repayment" as const,
-      label: "Repayment",
-    },
-  ];
 
   return (
-    <div
-      className="min-h-full p-6 lg:p-8"
-      style={{
-        backgroundColor: "var(--color-bg)",
-      }}
-    >
+    <div className="mx-auto max-w-6xl space-y-6 pb-10">
       {/* Header */}
-      <div className="mb-7">
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <div
-              className="mb-2 flex items-center gap-2 text-sm"
-              style={{
-                color: "var(--color-text-muted)",
-              }}
-            >
-              <span>Payroll</span>
-
-              <span>/</span>
-
-              <span
-                style={{
-                  color: "var(--color-brand)",
-                }}
-              >
-                Advances
-              </span>
-            </div>
-
-            <h1
-              className="text-3xl font-semibold tracking-tight"
-              style={{
-                color: "var(--color-text)",
-              }}
-            >
-              Advances
-            </h1>
-
-            <p
-              className="mt-2 max-w-2xl text-sm"
-              style={{
-                color:
-                  "var(--color-text-secondary)",
-              }}
-            >
-              Manage employee advances,
-              approvals, repayments and
-              outstanding balances.
-            </p>
+      <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <div className="mb-2 flex items-center gap-2 text-xs text-[var(--color-text-muted)]">
+            <span>Payroll</span>
+            <span>/</span>
+            <span className="text-[var(--color-brand)]">Advances</span>
           </div>
+
+          <h1 className="text-2xl font-bold tracking-tight text-[var(--color-text)]">
+            Advances
+          </h1>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2 text-xs">
+            <span className="text-[var(--color-text-muted)]">Active period: </span>
+            <span className="font-semibold text-[var(--color-text)]">
+              {activePeriod?.name ?? "Not set"}
+            </span>
+          </div>
+
+          {canManage && view !== "new" && (
+            <Button type="button" onClick={() => setView("new")}>
+              <Plus size={16} />
+              Register Advance
+            </Button>
+          )}
+        </div>
+      </header>
+
+      {/* Quiet hairline summary strip */}
+      <section className="grid grid-cols-2 divide-y divide-[var(--color-border)] rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] sm:grid-cols-4 sm:divide-x sm:divide-y-0">
+        <div className="p-4">
+          <p className="text-xs text-[var(--color-text-muted)]">Total Registered</p>
+          <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--color-text)]">
+            {formatTZS(totalAdvanced)}
+          </p>
+        </div>
+        <div className="p-4">
+          <p className="text-xs text-[var(--color-text-muted)]">Recovered</p>
+          <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--color-success)]">
+            {formatTZS(totalRecovered)}
+          </p>
+        </div>
+        <div className="p-4">
+          <p className="text-xs text-[var(--color-text-muted)]">Outstanding</p>
+          <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--color-text)]">
+            {formatTZS(totalOutstanding)}
+          </p>
+        </div>
+        <div className="p-4">
+          <p className="text-xs text-[var(--color-text-muted)]">Active Recoveries</p>
+          <p className="mt-1 text-lg font-semibold tabular-nums text-[var(--color-text)]">
+            {recoverableCount}
+          </p>
+        </div>
+      </section>
+
+      {/* Navigation tabs — Register & Repayment only */}
+      {view !== "new" && (
+        <div
+          role="tablist"
+          className="flex gap-6 border-b border-[var(--color-border)]"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={view === "register"}
+            onClick={() => setView("register")}
+            className={`-mb-px border-b-2 pb-3 text-sm transition-colors ${
+              view === "register"
+                ? "border-[var(--color-brand)] font-semibold text-[var(--color-text)]"
+                : "border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
+            }`}
+          >
+            Advance Register
+            <span className="ml-2 text-xs tabular-nums text-[var(--color-text-muted)]">
+              {advances.length}
+            </span>
+          </button>
 
           <button
             type="button"
-            onClick={() =>
-              setActiveTab("new")
-            }
-            className="inline-flex h-11 items-center justify-center gap-2 rounded-lg px-4 text-sm font-medium transition-all"
-            style={{
-              backgroundColor:
-                "var(--color-brand)",
-              color: "#090909",
-            }}
+            role="tab"
+            aria-selected={view === "repayment"}
+            onClick={() => openRepaymentFor("")}
+            className={`-mb-px border-b-2 pb-3 text-sm transition-colors ${
+              view === "repayment"
+                ? "border-[var(--color-brand)] font-semibold text-[var(--color-text)]"
+                : "border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
+            }`}
           >
-            <Plus size={18} />
-            New Advance
+            Repayment
+            <span className="ml-2 text-xs tabular-nums text-[var(--color-text-muted)]">
+              {recoverableCount}
+            </span>
           </button>
         </div>
-      </div>
+      )}
 
-      {/* Statistics */}
-      <div className="mb-7 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <StatCard
-          label="Total Advances"
-          value={formatCurrency(totalAdvanced)}
-          icon={<WalletCards size={19} />}
-          description={`${advances.length} advance records`}
-        />
-
-        <StatCard
-          label="Outstanding"
-          value={formatCurrency(
-            totalOutstanding,
-          )}
-          icon={<Clock3 size={19} />}
-          description="Amount still to be recovered"
-        />
-
-        <StatCard
-          label="Recovered"
-          value={formatCurrency(totalRecovered)}
-          icon={<CheckCircle2 size={19} />}
-          description="Total amount recovered"
-        />
-
-        <StatCard
-          label="Pending Approval"
-          value={String(pendingApproval)}
-          icon={<Clock3 size={19} />}
-          description="Requests waiting for review"
-        />
-      </div>
-
-      {/* Module navigation */}
-      <div
-        className="mb-6 overflow-x-auto rounded-xl border"
-        style={{
-          backgroundColor:
-            "var(--color-surface)",
-          borderColor:
-            "var(--color-border)",
-        }}
-      >
-        <div className="flex min-w-max">
-          {tabs.map((tab) => {
-            const active =
-              activeTab === tab.id;
-
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() =>
-                  setActiveTab(tab.id)
-                }
-                className="relative flex h-14 items-center gap-2 px-5 text-sm font-medium transition-colors"
-                style={{
-                  color: active
-                    ? "var(--color-brand)"
-                    : "var(--color-text-secondary)",
-                }}
-              >
-                {tab.label}
-
-                {typeof tab.count ===
-                  "number" && (
-                  <span
-                    className="rounded-full px-2 py-0.5 text-[11px]"
-                    style={{
-                      backgroundColor:
-                        active
-                          ? "var(--color-brand-soft)"
-                          : "var(--color-surface-hover)",
-                      color: active
-                        ? "var(--color-brand)"
-                        : "var(--color-text-muted)",
-                    }}
-                  >
-                    {tab.count}
-                  </span>
-                )}
-
-                {active && (
-                  <span
-                    className="absolute inset-x-4 bottom-0 h-0.5 rounded-full"
-                    style={{
-                      backgroundColor:
-                        "var(--color-brand)",
-                    }}
-                  />
-                )}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      {/* REGISTER */}
-      {activeTab === "register" && (
-        <div>
-          {/* Filters */}
-          <div
-            className="mb-5 rounded-xl border p-4"
-            style={{
-              backgroundColor:
-                "var(--color-surface)",
-              borderColor:
-                "var(--color-border)",
-            }}
-          >
-            <div className="flex flex-col gap-3 lg:flex-row">
-              <div className="relative flex-1">
-                <Search
-                  size={18}
-                  className="absolute left-3 top-1/2 -translate-y-1/2"
-                  style={{
-                    color:
-                      "var(--color-text-muted)",
-                  }}
-                />
-
-                <input
-                  value={search}
-                  onChange={(event) =>
-                    setSearch(
-                      event.target.value,
-                    )
-                  }
-                  placeholder="Search employee, advance number, department..."
-                  className="h-11 w-full rounded-lg border pl-10 pr-4 text-sm outline-none transition"
-                  style={{
-                    backgroundColor:
-                      "var(--color-bg)",
-                    borderColor:
-                      "var(--color-border)",
-                    color:
-                      "var(--color-text)",
-                  }}
-                />
-              </div>
-
-              <div className="relative">
-                <Filter
-                  size={16}
-                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2"
-                  style={{
-                    color:
-                      "var(--color-text-muted)",
-                  }}
-                />
-
-                <select
-                  value={statusFilter}
-                  onChange={(event) =>
-                    setStatusFilter(
-                      event.target
-                        .value as
-                        | AdvanceStatus
-                        | "All",
-                    )
-                  }
-                  className="h-11 min-w-48 appearance-none rounded-lg border pl-9 pr-10 text-sm outline-none"
-                  style={{
-                    backgroundColor:
-                      "var(--color-bg)",
-                    borderColor:
-                      "var(--color-border)",
-                    color:
-                      "var(--color-text)",
-                  }}
-                >
-                  <option value="All">
-                    All Statuses
-                  </option>
-
-                  <option value="Draft">
-                    Draft
-                  </option>
-
-                  <option value="Pending Approval">
-                    Pending Approval
-                  </option>
-
-                  <option value="Approved">
-                    Approved
-                  </option>
-
-                  <option value="Paid">
-                    Paid
-                  </option>
-
-                  <option value="Partially Recovered">
-                    Partially Recovered
-                  </option>
-
-                  <option value="Fully Recovered">
-                    Fully Recovered
-                  </option>
-
-                  <option value="Rejected">
-                    Rejected
-                  </option>
-
-                  <option value="Cancelled">
-                    Cancelled
-                  </option>
-                </select>
-
-                <ChevronDown
-                  size={15}
-                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
-                  style={{
-                    color:
-                      "var(--color-text-muted)",
-                  }}
-                />
-              </div>
-
-              <div className="relative">
-                <select
-                  value={typeFilter}
-                  onChange={(event) =>
-                    setTypeFilter(
-                      event.target.value,
-                    )
-                  }
-                  className="h-11 min-w-48 appearance-none rounded-lg border px-4 pr-10 text-sm outline-none"
-                  style={{
-                    backgroundColor:
-                      "var(--color-bg)",
-                    borderColor:
-                      "var(--color-border)",
-                    color:
-                      "var(--color-text)",
-                  }}
-                >
-                  <option value="All">
-                    All Advance Types
-                  </option>
-
-                  {advanceTypes.map(
-                    (type) => (
-                      <option
-                        key={type}
-                        value={type}
-                      >
-                        {type}
-                      </option>
-                    ),
-                  )}
-                </select>
-
-                <ChevronDown
-                  size={15}
-                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2"
-                  style={{
-                    color:
-                      "var(--color-text-muted)",
-                  }}
-                />
-              </div>
+      {/* Register view */}
+      {view === "register" && (
+        <div className="space-y-4">
+          {/* Filter bar */}
+          <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_12rem_13rem]">
+            <div className="relative">
+              <Search
+                size={15}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
+              />
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search employee, advance code or department"
+                className="pl-9"
+              />
             </div>
+
+            <select
+              value={statusFilter}
+              onChange={(e) =>
+                setStatusFilter(e.target.value as AdvanceStatus | "All")
+              }
+              className={inputClass}
+            >
+              <option value="All">All statuses</option>
+              {ALL_STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {status}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={typeFilter}
+              onChange={(e) => setTypeFilter(e.target.value)}
+              className={inputClass}
+            >
+              <option value="All">All advance types</option>
+              {typeOptions.map((type) => (
+                <option key={type} value={type}>
+                  {type}
+                </option>
+              ))}
+            </select>
           </div>
 
-          {/* Register table */}
-          <div
-            className="overflow-hidden rounded-xl border"
-            style={{
-              backgroundColor:
-                "var(--color-surface)",
-              borderColor:
-                "var(--color-border)",
-            }}
-          >
-            <div className="overflow-x-auto">
-              <table className="w-full min-w-[1050px]">
-                <thead>
-                  <tr
-                    style={{
-                      borderBottom:
-                        "1px solid var(--color-border)",
-                    }}
-                  >
-                    {[
-                      "Advance",
-                      "Employee",
-                      "Type",
-                      "Amount",
-                      "Recovered",
-                      "Outstanding",
-                      "Request Date",
-                      "Status",
-                      "",
-                    ].map((heading) => (
-                      <th
-                        key={heading}
-                        className="px-5 py-4 text-left text-xs font-medium uppercase tracking-wider"
-                        style={{
-                          color:
-                            "var(--color-text-muted)",
-                        }}
-                      >
-                        {heading}
-                      </th>
-                    ))}
-                  </tr>
-                </thead>
+          <FormError message={advancesError || actionError} />
 
-                <tbody>
-                  {filteredAdvances.map(
-                    (advance) => {
-                      const outstanding =
-                        Math.max(
-                          advance.amount -
-                            advance.recovered,
-                          0,
-                        );
-
-                      return (
-                        <tr
-                          key={advance.id}
-                          className="transition-colors"
-                          style={{
-                            borderBottom:
-                              "1px solid var(--color-border)",
-                          }}
-                        >
-                          <td className="px-5 py-4">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleOpenAdvance(
-                                  advance,
-                                )
-                              }
-                              className="font-medium hover:underline"
-                              style={{
-                                color:
-                                  "var(--color-brand)",
-                              }}
-                            >
-                              {advance.id}
-                            </button>
-                          </td>
-
-                          <td className="px-5 py-4">
-                            <div>
-                              <p
-                                className="text-sm font-medium"
-                                style={{
-                                  color:
-                                    "var(--color-text)",
-                                }}
-                              >
-                                {
-                                  advance.employeeName
-                                }
-                              </p>
-
-                              <p
-                                className="mt-0.5 text-xs"
-                                style={{
-                                  color:
-                                    "var(--color-text-muted)",
-                                }}
-                              >
-                                {
-                                  advance.employeeNumber
-                                }
-                              </p>
-                            </div>
-                          </td>
-
-                          <td
-                            className="px-5 py-4 text-sm"
-                            style={{
-                              color:
-                                "var(--color-text-secondary)",
-                            }}
-                          >
-                            {advance.type}
-                          </td>
-
-                          <td
-                            className="px-5 py-4 text-sm font-medium"
-                            style={{
-                              color:
-                                "var(--color-text)",
-                            }}
-                          >
-                            {formatCurrency(
-                              advance.amount,
-                            )}
-                          </td>
-
-                          <td
-                            className="px-5 py-4 text-sm"
-                            style={{
-                              color:
-                                "var(--color-success)",
-                            }}
-                          >
-                            {formatCurrency(
-                              advance.recovered,
-                            )}
-                          </td>
-
-                          <td
-                            className="px-5 py-4 text-sm font-medium"
-                            style={{
-                              color:
-                                "var(--color-text)",
-                            }}
-                          >
-                            {formatCurrency(
-                              outstanding,
-                            )}
-                          </td>
-
-                          <td
-                            className="px-5 py-4 text-sm"
-                            style={{
-                              color:
-                                "var(--color-text-secondary)",
-                            }}
-                          >
-                            {formatDate(
-                              advance.requestDate,
-                            )}
-                          </td>
-
-                          <td className="px-5 py-4">
-                            <StatusBadge
-                              status={
-                                advance.status
-                              }
-                            />
-                          </td>
-
-                          <td className="px-5 py-4">
-                            <div className="relative flex justify-end">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setOpenMenu(
-                                    openMenu ===
-                                      advance.id
-                                      ? null
-                                      : advance.id,
-                                  )
-                                }
-                                className="flex h-8 w-8 items-center justify-center rounded-md transition-colors"
-                                style={{
-                                  color:
-                                    "var(--color-text-secondary)",
-                                }}
-                              >
-                                <MoreHorizontal
-                                  size={18}
-                                />
-                              </button>
-
-                              {openMenu ===
-                                advance.id && (
-                                <div
-                                  className="absolute right-0 top-10 z-20 w-48 overflow-hidden rounded-lg border p-1 shadow-xl"
-                                  style={{
-                                    backgroundColor:
-                                      "var(--color-surface-raised)",
-                                    borderColor:
-                                      "var(--color-border)",
-                                  }}
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      handleOpenAdvance(
-                                        advance,
-                                      )
-                                    }
-                                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm"
-                                    style={{
-                                      color:
-                                        "var(--color-text-secondary)",
-                                    }}
-                                  >
-                                    <Eye
-                                      size={15}
-                                    />
-                                    View Details
-                                  </button>
-
-                                  {advance.status ===
-                                    "Pending Approval" && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenMenu(
-                                          null,
-                                        );
-                                        setActiveTab(
-                                          "approval",
-                                        );
-                                      }}
-                                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm"
-                                      style={{
-                                        color:
-                                          "var(--color-text-secondary)",
-                                      }}
-                                    >
-                                      <CheckCircle2
-                                        size={15}
-                                      />
-                                      Review
-                                    </button>
-                                  )}
-
-                                  {advance.status ===
-                                    "Approved" && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleMarkAsPaid(
-                                          advance,
-                                        )
-                                      }
-                                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm"
-                                      style={{
-                                        color:
-                                          "var(--color-text-secondary)",
-                                      }}
-                                    >
-                                      <CheckCircle2
-                                        size={15}
-                                      />
-                                      Mark as Paid
-                                    </button>
-                                  )}
-
-                                  {[
-                                    "Paid",
-                                    "Partially Recovered",
-                                  ].includes(
-                                    advance.status,
-                                  ) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => {
-                                        setOpenMenu(
-                                          null,
-                                        );
-                                        setActiveTab(
-                                          "repayment",
-                                        );
-                                      }}
-                                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm"
-                                      style={{
-                                        color:
-                                          "var(--color-text-secondary)",
-                                      }}
-                                    >
-                                      <WalletCards
-                                        size={15}
-                                      />
-                                      Record Repayment
-                                    </button>
-                                  )}
-
-                                  {[
-                                    "Draft",
-                                    "Pending Approval",
-                                    "Approved",
-                                  ].includes(
-                                    advance.status,
-                                  ) && (
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        handleCancel(
-                                          advance,
-                                        )
-                                      }
-                                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left text-sm"
-                                      style={{
-                                        color:
-                                          "var(--color-danger)",
-                                      }}
-                                    >
-                                      <XCircle
-                                        size={15}
-                                      />
-                                      Cancel
-                                    </button>
-                                  )}
-                                </div>
-                              )}
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    },
-                  )}
-                </tbody>
-              </table>
-            </div>
-
-            {filteredAdvances.length === 0 && (
-              <div className="px-6 py-16 text-center">
-                <WalletCards
-                  size={32}
-                  className="mx-auto mb-3"
-                  style={{
-                    color:
-                      "var(--color-text-muted)",
-                  }}
-                />
-
-                <p
-                  className="text-sm font-medium"
-                  style={{
-                    color:
-                      "var(--color-text)",
-                  }}
-                >
-                  No advances found
+          {/* Standard Advance Register Ledger List */}
+          <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
+            {advancesLoading ? (
+              <div className="py-16 text-center text-sm text-[var(--color-text-secondary)]">
+                Loading advances…
+              </div>
+            ) : filteredAdvances.length === 0 ? (
+              <div className="px-6 py-14 text-center">
+                <p className="text-sm font-medium text-[var(--color-text)]">
+                  {advances.length === 0
+                    ? "No advances registered yet"
+                    : "No matching advance records"}
                 </p>
-
-                <p
-                  className="mt-1 text-sm"
-                  style={{
-                    color:
-                      "var(--color-text-muted)",
-                  }}
-                >
-                  Try changing your search or
-                  filters.
+                <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                  {advances.length === 0
+                    ? "Click Register Advance to record a request."
+                    : "Try clearing your search or status filter."}
                 </p>
               </div>
+            ) : (
+              <ul className="divide-y divide-[var(--color-border)]">
+                {filteredAdvances.map((advance) => {
+                  const outstanding = Math.max(
+                    advance.amount - advance.recovered,
+                    0,
+                  );
+                  const pct =
+                    advance.amount > 0
+                      ? Math.min((advance.recovered / advance.amount) * 100, 100)
+                      : 0;
+                  const busy = busyId === advance.id;
+
+                  return (
+                    <li
+                      key={advance.id}
+                      className="flex flex-col gap-4 px-5 py-4 transition-colors hover:bg-[var(--color-surface-hover)]/50 lg:flex-row lg:items-center"
+                    >
+                      {/* Employee & Reference */}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2.5">
+                          <span className="text-sm font-semibold text-[var(--color-text)]">
+                            {advance.employeeName}
+                          </span>
+                          {advance.employeeNumber && (
+                            <span className="text-xs tabular-nums text-[var(--color-text-muted)]">
+                              {advance.employeeNumber}
+                            </span>
+                          )}
+                          <span
+                            className={`inline-flex rounded-full px-2.5 py-0.5 text-[11px] font-medium ${statusTone[advance.status]}`}
+                          >
+                            {advance.status}
+                          </span>
+                        </div>
+
+                        <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
+                          <span className="font-mono text-[var(--color-brand)]">
+                            {advance.advanceCode}
+                          </span>
+                          {" · "}
+                          {advance.type}
+                          {advance.department ? ` · ${advance.department}` : ""}
+                          {" · "}
+                          Requested {formatDate(advance.requestDate)}
+                          {advance.firstDeductionMonth
+                            ? ` · Starts ${advance.firstDeductionMonth}`
+                            : ""}
+                        </p>
+                      </div>
+
+                      {/* Financials */}
+                      <div className="flex flex-wrap items-center gap-6 lg:justify-end">
+                        <div className="text-left lg:text-right">
+                          <p className="text-xs text-[var(--color-text-muted)]">
+                            Amount / Left
+                          </p>
+                          <p className="text-sm font-semibold tabular-nums text-[var(--color-text)]">
+                            {formatTZS(advance.amount)}
+                            <span className="ml-1.5 text-xs font-normal text-[var(--color-text-secondary)]">
+                              ({formatTZS(outstanding)} left)
+                            </span>
+                          </p>
+                          <div className="mt-1.5 h-1 w-32 overflow-hidden rounded-full bg-[var(--color-border)]">
+                            <div
+                              className="h-full rounded-full bg-[var(--color-brand)]"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        </div>
+
+                        {/* Contextual row actions */}
+                        <div className="flex flex-wrap items-center gap-3 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedAdvanceId(advance.id)}
+                            className="font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
+                          >
+                            Details
+                          </button>
+
+                          {canManage && advance.status === "Draft" && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() =>
+                                runStatusUpdate(advance, "Pending Approval")
+                              }
+                              className="font-medium text-[var(--color-brand)] hover:underline disabled:opacity-50"
+                            >
+                              Submit
+                            </button>
+                          )}
+
+                          {canManage && advance.status === "Approved" && (
+                            <button
+                              type="button"
+                              disabled={busy}
+                              onClick={() => runStatusUpdate(advance, "Paid")}
+                              className="font-medium text-[var(--color-brand)] hover:underline disabled:opacity-50"
+                            >
+                              Mark Paid
+                            </button>
+                          )}
+
+                          {canManage &&
+                            ["Paid", "Partially Recovered"].includes(
+                              advance.status,
+                            ) && (
+                              <button
+                                type="button"
+                                onClick={() => openRepaymentFor(advance.id)}
+                                className="font-medium text-[var(--color-brand)] hover:underline"
+                              >
+                                Repay
+                              </button>
+                            )}
+
+                          {canManage &&
+                            ["Draft", "Pending Approval", "Approved"].includes(
+                              advance.status,
+                            ) && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  runStatusUpdate(advance, "Cancelled")
+                                }
+                                className="text-[var(--color-text-muted)] hover:text-[var(--color-danger)] disabled:opacity-50"
+                              >
+                                Cancel
+                              </button>
+                            )}
+                        </div>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </div>
         </div>
       )}
 
-      {/* NEW ADVANCE */}
-      {activeTab === "new" && (
+      {/* Register Advance form */}
+      {view === "new" && (
         <AdvanceForm
-          onCancel={() =>
-            setActiveTab("register")
-          }
-          onCreated={() =>
-            setActiveTab("register")
-          }
+          onCancel={() => setView("register")}
+          onCreated={() => setView("register")}
         />
       )}
 
-      {/* APPROVAL */}
-      {activeTab === "approval" && (
-        <AdvanceApproval
-          onViewDetails={(advance) =>
-            setSelectedAdvance(advance)
-          }
-        />
-      )}
-
-      {/* REPAYMENT */}
-      {activeTab === "repayment" && (
+      {/* Repayment workspace */}
+      {view === "repayment" && (
         <AdvanceRepayment
-          onViewDetails={(advance) =>
-            setSelectedAdvance(advance)
-          }
+          key={repayAdvanceId || "default"}
+          initialAdvanceId={repayAdvanceId}
+          canManage={canManage}
+          onViewDetails={(advance) => setSelectedAdvanceId(advance.id)}
         />
       )}
 
-      {/* DETAILS */}
+      {/* Details modal */}
       {selectedAdvance && (
         <AdvanceDetails
           advance={selectedAdvance}
-          onClose={() =>
-            setSelectedAdvance(null)
-          }
+          canManage={canManage}
+          onClose={() => setSelectedAdvanceId(null)}
           onRecordRepayment={() => {
-            setSelectedAdvance(null);
-            setActiveTab("repayment");
+            const id = selectedAdvance.id;
+            setSelectedAdvanceId(null);
+            openRepaymentFor(id);
           }}
         />
       )}

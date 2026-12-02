@@ -1,738 +1,357 @@
 import { useMemo, useState } from "react";
-import {
-  CheckCircle2,
-  Eye,
-  WalletCards,
-} from "lucide-react";
+import { CheckCircle2 } from "lucide-react";
 
+import { Button } from "../../components/ui/Button";
+import { Input } from "../../components/ui/Input";
+import { Field, FormError, inputClass } from "../../components/ui/RecordModal";
 import { useAdvances } from "../../hooks/useAdvances";
-import type { AdvanceRecord } from "../../types/advance";
+import { usePayrollPeriod } from "../../hooks/usePayrollPeriod";
+import type { AdvanceRecord, RepaymentMethod } from "../../types/advance";
 
 interface AdvanceRepaymentProps {
-  onViewDetails: (
-    advance: AdvanceRecord,
-  ) => void;
+  initialAdvanceId?: string;
+  canManage: boolean;
+  onViewDetails: (advance: AdvanceRecord) => void;
 }
 
-const currencyFormatter = new Intl.NumberFormat(
-  "en-TZ",
-  {
+const formatTZS = (value: number) =>
+  new Intl.NumberFormat("en-TZ", {
     style: "currency",
     currency: "TZS",
     maximumFractionDigits: 0,
-  },
-);
-
-function formatCurrency(value: number) {
-  return currencyFormatter.format(value);
-}
+  }).format(value || 0);
 
 export default function AdvanceRepayment({
+  initialAdvanceId = "",
+  canManage,
   onViewDetails,
 }: AdvanceRepaymentProps) {
-  const {
-    advances,
-    recordRepayment,
-  } = useAdvances();
+  const { advances, recordRepayment } = useAdvances();
+  const { activePeriod } = usePayrollPeriod();
 
-  const [selectedId, setSelectedId] =
-    useState("");
-
-  const [amount, setAmount] =
-    useState("");
-
-  const [method, setMethod] =
-    useState<
-      "Payroll Deduction" | "Manual" | "Both"
-    >("Payroll Deduction");
-
-  const [reference, setReference] =
-    useState("");
-
-  const [notes, setNotes] =
-    useState("");
+  const [selectedId, setSelectedId] = useState(initialAdvanceId);
+  const [amount, setAmount] = useState("");
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [method, setMethod] = useState<RepaymentMethod>("Payroll Deduction");
+  const [reference, setReference] = useState("");
+  const [notes, setNotes] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
 
   const outstandingAdvances = useMemo(
     () =>
       advances.filter(
         (advance) =>
-          advance.recovered <
-            advance.amount &&
-          [
-            "Paid",
-            "Partially Recovered",
-          ].includes(advance.status),
+          advance.recovered < advance.amount &&
+          ["Paid", "Partially Recovered"].includes(advance.status),
       ),
     [advances],
   );
 
   const selectedAdvance =
-    outstandingAdvances.find(
-      (advance) =>
-        advance.id === selectedId,
+    outstandingAdvances.find((advance) => advance.id === selectedId) ?? null;
+
+  const remainingBalance = selectedAdvance
+    ? Math.max(selectedAdvance.amount - selectedAdvance.recovered, 0)
+    : 0;
+
+  const handleSelectAdvance = (advance: AdvanceRecord) => {
+    setSelectedId(advance.id);
+    setMethod(advance.repaymentMethod);
+    setAmount(
+      String(
+        Math.min(
+          advance.installmentAmount || advance.amount - advance.recovered,
+          advance.amount - advance.recovered,
+        ),
+      ),
     );
+    setError("");
+    setSuccess("");
+  };
 
-  const totalOutstanding = outstandingAdvances.reduce(
-    (sum, advance) =>
-      sum +
-      (advance.amount -
-        advance.recovered),
-    0,
-  );
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selectedAdvance || saving || !canManage) return;
 
-  const thisMonthRecovered = advances.reduce(
-    (sum, advance) => {
-      const currentMonth =
-        new Date()
-          .toISOString()
-          .slice(0, 7);
-
-      const recoveredThisMonth =
-        advance.repayments
-          .filter(
-            (repayment) =>
-              repayment.date.startsWith(
-                currentMonth,
-              ),
-          )
-          .reduce(
-            (total, repayment) =>
-              total + repayment.amount,
-            0,
-          );
-
-      return sum + recoveredThisMonth;
-    },
-    0,
-  );
-
-  const handleSubmit = () => {
-    if (
-      !selectedAdvance ||
-      !amount ||
-      Number(amount) <= 0
-    ) {
+    const repaymentAmount = Number(amount);
+    if (!Number.isFinite(repaymentAmount) || repaymentAmount <= 0) {
+      setError("Enter a repayment amount greater than zero.");
       return;
     }
 
-    const repaymentAmount =
-      Number(amount);
-
-    const outstanding =
-      selectedAdvance.amount -
-      selectedAdvance.recovered;
-
-    if (repaymentAmount > outstanding) {
+    if (repaymentAmount > remainingBalance) {
+      setError(
+        `Amount exceeds remaining balance (${formatTZS(remainingBalance)}).`,
+      );
       return;
     }
 
-    recordRepayment(
-      selectedAdvance.id,
-      {
-        date: new Date()
-          .toISOString()
-          .slice(0, 10),
-        amount: repaymentAmount,
+    setSaving(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      await recordRepayment(selectedAdvance.id, {
+        payrollPeriodId: activePeriod?.id,
+        date,
+        amount:          repaymentAmount,
         method,
-        reference:
-          reference || undefined,
-        notes:
-          notes || undefined,
-      },
-    );
+        reference:       reference.trim() || undefined,
+        notes:           notes.trim() || undefined,
+      });
 
-    setAmount("");
-    setReference("");
-    setNotes("");
-    setSelectedId("");
+      setAmount("");
+      setReference("");
+      setNotes("");
+      setSelectedId("");
+      setSuccess(
+        `Recorded ${formatTZS(repaymentAmount)} repayment for ${selectedAdvance.employeeName}.`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to record repayment.",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
-    <div>
-      <div className="mb-6">
-        <h2
-          className="text-xl font-semibold"
-          style={{
-            color:
-              "var(--color-text)",
-          }}
-        >
-          Advance Repayment
-        </h2>
-
-        <p
-          className="mt-1 text-sm"
-          style={{
-            color:
-              "var(--color-text-secondary)",
-          }}
-        >
-          Record employee advance repayments
-          and monitor outstanding balances.
-        </p>
-      </div>
-
-      {/* Repayment statistics */}
-      <div className="mb-6 grid gap-4 md:grid-cols-3">
-        <div
-          className="rounded-xl border p-5"
-          style={{
-            backgroundColor:
-              "var(--color-surface)",
-            borderColor:
-              "var(--color-border)",
-          }}
-        >
-          <p
-            className="text-sm"
-            style={{
-              color:
-                "var(--color-text-secondary)",
-            }}
-          >
-            Outstanding Total
-          </p>
-
-          <p
-            className="mt-2 text-2xl font-semibold"
-            style={{
-              color:
-                "var(--color-text)",
-            }}
-          >
-            {formatCurrency(
-              totalOutstanding,
-            )}
-          </p>
-        </div>
-
-        <div
-          className="rounded-xl border p-5"
-          style={{
-            backgroundColor:
-              "var(--color-surface)",
-            borderColor:
-              "var(--color-border)",
-          }}
-        >
-          <p
-            className="text-sm"
-            style={{
-              color:
-                "var(--color-text-secondary)",
-            }}
-          >
-            This Month Recovered
-          </p>
-
-          <p
-            className="mt-2 text-2xl font-semibold"
-            style={{
-              color:
-                "var(--color-success)",
-            }}
-          >
-            {formatCurrency(
-              thisMonthRecovered,
-            )}
-          </p>
-        </div>
-
-        <div
-          className="rounded-xl border p-5"
-          style={{
-            backgroundColor:
-              "var(--color-surface)",
-            borderColor:
-              "var(--color-border)",
-          }}
-        >
-          <p
-            className="text-sm"
-            style={{
-              color:
-                "var(--color-text-secondary)",
-            }}
-          >
-            Outstanding Advances
-          </p>
-
-          <p
-            className="mt-2 text-2xl font-semibold"
-            style={{
-              color:
-                "var(--color-text)",
-            }}
-          >
-            {outstandingAdvances.length}
-          </p>
-        </div>
-      </div>
-
-      {/* Repayment form */}
-      <div
-        className="mb-6 rounded-xl border p-6"
-        style={{
-          backgroundColor:
-            "var(--color-surface)",
-          borderColor:
-            "var(--color-border)",
-        }}
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
+      {/* Left: Repayment entry */}
+      <form
+        onSubmit={handleSubmit}
+        className="space-y-5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6"
       >
-        <div className="mb-5 flex items-center gap-3">
-          <div
-            className="flex h-10 w-10 items-center justify-center rounded-lg"
-            style={{
-              backgroundColor:
-                "var(--color-brand-soft)",
-              color:
-                "var(--color-brand)",
-            }}
-          >
-            <WalletCards size={19} />
-          </div>
-
-          <div>
-            <h3
-              className="font-medium"
-              style={{
-                color:
-                  "var(--color-text)",
-              }}
-            >
-              Record Repayment
-            </h3>
-
-            <p
-              className="text-xs"
-              style={{
-                color:
-                  "var(--color-text-muted)",
-              }}
-            >
-              Add a recovery against an
-              outstanding advance.
-            </p>
-          </div>
+        <div>
+          <h2 className="text-base font-semibold text-[var(--color-text)]">
+            Record Repayment
+          </h2>
+          <p className="mt-0.5 text-xs text-[var(--color-text-secondary)]">
+            Apply a recovery entry against an active disbursed advance.
+          </p>
         </div>
 
-        <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-4">
-          <div>
-            <label
-              className="mb-2 block text-sm font-medium"
-              style={{
-                color:
-                  "var(--color-text)",
-              }}
-            >
-              Advance
-            </label>
-
-            <select
-              value={selectedId}
-              onChange={(event) =>
-                setSelectedId(
-                  event.target.value,
-                )
-              }
-              className="h-11 w-full rounded-lg border px-3 text-sm outline-none"
-              style={{
-                backgroundColor:
-                  "var(--color-bg)",
-                borderColor:
-                  "var(--color-border)",
-                color:
-                  "var(--color-text)",
-              }}
-            >
-              <option value="">
-                Select advance
-              </option>
-
-              {outstandingAdvances.map(
-                (advance) => (
-                  <option
-                    key={advance.id}
-                    value={advance.id}
-                  >
-                    {advance.id} —{" "}
-                    {advance.employeeName}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <Field label="Advance" required>
+              <select
+                value={selectedId}
+                onChange={(event) => {
+                  const found = outstandingAdvances.find(
+                    (item) => item.id === event.target.value,
+                  );
+                  if (found) {
+                    handleSelectAdvance(found);
+                  } else {
+                    setSelectedId("");
+                    setAmount("");
+                  }
+                }}
+                disabled={!canManage}
+                className={inputClass}
+              >
+                <option value="">Select an outstanding advance…</option>
+                {outstandingAdvances.map((advance) => (
+                  <option key={advance.id} value={advance.id}>
+                    {advance.advanceCode} — {advance.employeeName} (
+                    {formatTZS(advance.amount - advance.recovered)} left)
                   </option>
-                ),
+                ))}
+              </select>
+            </Field>
+          </div>
+
+          <Field
+            label="Amount (TZS)"
+            required
+            hint={
+              selectedAdvance
+                ? `Remaining: ${formatTZS(remainingBalance)}`
+                : undefined
+            }
+          >
+            <div className="flex gap-2">
+              <Input
+                type="number"
+                min="1"
+                max={selectedAdvance ? remainingBalance : undefined}
+                value={amount}
+                onChange={(e) => setAmount(e.target.value)}
+                disabled={!canManage || !selectedAdvance}
+                placeholder="0"
+              />
+              {selectedAdvance && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={!canManage}
+                  onClick={() => setAmount(String(remainingBalance))}
+                >
+                  Full
+                </Button>
               )}
-            </select>
-          </div>
+            </div>
+          </Field>
 
-          <div>
-            <label
-              className="mb-2 block text-sm font-medium"
-              style={{
-                color:
-                  "var(--color-text)",
-              }}
-            >
-              Amount
-            </label>
-
-            <input
-              type="number"
-              min="0"
-              max={
-                selectedAdvance
-                  ? selectedAdvance.amount -
-                    selectedAdvance.recovered
-                  : undefined
-              }
-              value={amount}
-              onChange={(event) =>
-                setAmount(
-                  event.target.value,
-                )
-              }
-              placeholder="0"
-              className="h-11 w-full rounded-lg border px-3 text-sm outline-none"
-              style={{
-                backgroundColor:
-                  "var(--color-bg)",
-                borderColor:
-                  "var(--color-border)",
-                color:
-                  "var(--color-text)",
-              }}
+          <Field label="Repayment date" required>
+            <Input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              disabled={!canManage}
             />
-          </div>
+          </Field>
 
-          <div>
-            <label
-              className="mb-2 block text-sm font-medium"
-              style={{
-                color:
-                  "var(--color-text)",
-              }}
-            >
-              Method
-            </label>
-
+          <Field label="Method">
             <select
               value={method}
-              onChange={(event) =>
-                setMethod(
-                  event.target
-                    .value as
-                    | "Payroll Deduction"
-                    | "Manual"
-                    | "Both",
-                )
-              }
-              className="h-11 w-full rounded-lg border px-3 text-sm outline-none"
-              style={{
-                backgroundColor:
-                  "var(--color-bg)",
-                borderColor:
-                  "var(--color-border)",
-                color:
-                  "var(--color-text)",
-              }}
+              onChange={(e) => setMethod(e.target.value as RepaymentMethod)}
+              disabled={!canManage}
+              className={inputClass}
             >
-              <option>
-                Payroll Deduction
-              </option>
-
-              <option>
-                Manual
-              </option>
-
-              <option>
-                Both
-              </option>
+              <option value="Payroll Deduction">Payroll Deduction</option>
+              <option value="Manual">Manual</option>
+              <option value="Both">Both</option>
             </select>
-          </div>
+          </Field>
 
-          <div>
-            <label
-              className="mb-2 block text-sm font-medium"
-              style={{
-                color:
-                  "var(--color-text)",
-              }}
-            >
-              Reference
-            </label>
-
-            <input
+          <Field label="Reference">
+            <Input
               value={reference}
-              onChange={(event) =>
-                setReference(
-                  event.target.value,
-                )
-              }
-              placeholder="Payment reference"
-              className="h-11 w-full rounded-lg border px-3 text-sm outline-none"
-              style={{
-                backgroundColor:
-                  "var(--color-bg)",
-                borderColor:
-                  "var(--color-border)",
-                color:
-                  "var(--color-text)",
-              }}
+              onChange={(e) => setReference(e.target.value)}
+              disabled={!canManage}
+              placeholder="Receipt or payroll ref"
             />
+          </Field>
+
+          <div className="sm:col-span-2">
+            <Field label="Notes">
+              <textarea
+                rows={2}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                disabled={!canManage}
+                placeholder="Optional repayment notes"
+                className={`${inputClass} h-auto resize-none py-2.5`}
+              />
+            </Field>
           </div>
         </div>
 
         {selectedAdvance && (
-          <div
-            className="mt-5 rounded-lg border p-4"
-            style={{
-              backgroundColor:
-                "var(--color-bg)",
-              borderColor:
-                "var(--color-border)",
-            }}
-          >
-            <div className="flex flex-wrap gap-x-8 gap-y-3 text-sm">
-              <div>
-                <span
-                  style={{
-                    color:
-                      "var(--color-text-muted)",
-                  }}
-                >
-                  Original Amount
-                </span>
-
-                <p
-                  className="mt-1 font-medium"
-                  style={{
-                    color:
-                      "var(--color-text)",
-                  }}
-                >
-                  {formatCurrency(
-                    selectedAdvance.amount,
-                  )}
-                </p>
-              </div>
-
-              <div>
-                <span
-                  style={{
-                    color:
-                      "var(--color-text-muted)",
-                  }}
-                >
-                  Recovered
-                </span>
-
-                <p
-                  className="mt-1 font-medium"
-                  style={{
-                    color:
-                      "var(--color-success)",
-                  }}
-                >
-                  {formatCurrency(
-                    selectedAdvance.recovered,
-                  )}
-                </p>
-              </div>
-
-              <div>
-                <span
-                  style={{
-                    color:
-                      "var(--color-text-muted)",
-                  }}
-                >
-                  Outstanding
-                </span>
-
-                <p
-                  className="mt-1 font-medium"
-                  style={{
-                    color:
-                      "var(--color-text)",
-                  }}
-                >
-                  {formatCurrency(
-                    selectedAdvance.amount -
-                      selectedAdvance.recovered,
-                  )}
-                </p>
-              </div>
+          <div className="grid grid-cols-3 gap-4 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-3.5 text-xs">
+            <div>
+              <span className="text-[var(--color-text-muted)]">Principal</span>
+              <p className="mt-0.5 font-semibold tabular-nums text-[var(--color-text)]">
+                {formatTZS(selectedAdvance.amount)}
+              </p>
+            </div>
+            <div>
+              <span className="text-[var(--color-text-muted)]">Recovered</span>
+              <p className="mt-0.5 font-semibold tabular-nums text-[var(--color-success)]">
+                {formatTZS(selectedAdvance.recovered)}
+              </p>
+            </div>
+            <div>
+              <span className="text-[var(--color-text-muted)]">Outstanding</span>
+              <p className="mt-0.5 font-semibold tabular-nums text-[var(--color-text)]">
+                {formatTZS(remainingBalance)}
+              </p>
             </div>
           </div>
         )}
 
-        <div className="mt-5">
-          <label
-            className="mb-2 block text-sm font-medium"
-            style={{
-              color:
-                "var(--color-text)",
-            }}
-          >
-            Notes
-          </label>
+        <FormError message={error} />
+        {success && (
+          <p className="text-xs font-medium text-[var(--color-success)]">
+            {success}
+          </p>
+        )}
 
-          <textarea
-            value={notes}
-            onChange={(event) =>
-              setNotes(event.target.value)
-            }
-            rows={3}
-            placeholder="Optional repayment notes..."
-            className="w-full rounded-lg border p-3 text-sm outline-none"
-            style={{
-              backgroundColor:
-                "var(--color-bg)",
-              borderColor:
-                "var(--color-border)",
-              color:
-                "var(--color-text)",
-            }}
-          />
-        </div>
-
-        <div className="mt-5 flex justify-end">
-          <button
-            type="button"
-            onClick={handleSubmit}
-            disabled={
-              !selectedAdvance ||
-              !amount
-            }
-            className="inline-flex items-center gap-2 rounded-lg px-4 py-2.5 text-sm font-medium disabled:cursor-not-allowed disabled:opacity-50"
-            style={{
-              backgroundColor:
-                "var(--color-brand)",
-              color: "#090909",
-            }}
+        <div className="flex justify-end border-t border-[var(--color-border)] pt-4">
+          <Button
+            type="submit"
+            loading={saving}
+            disabled={!canManage || !selectedAdvance || !amount || saving}
           >
-            <CheckCircle2 size={16} />
+            <CheckCircle2 size={15} />
             Record Repayment
-          </button>
+          </Button>
         </div>
-      </div>
+      </form>
 
-      {/* Outstanding list */}
-      <div
-        className="overflow-hidden rounded-xl border"
-        style={{
-          backgroundColor:
-            "var(--color-surface)",
-          borderColor:
-            "var(--color-border)",
-        }}
-      >
-        <div
-          className="border-b px-5 py-4"
-          style={{
-            borderColor:
-              "var(--color-border)",
-          }}
-        >
-          <h3
-            className="font-medium"
-            style={{
-              color:
-                "var(--color-text)",
-            }}
-          >
-            Outstanding Advances
+      {/* Right: Recoverable balances list */}
+      <aside className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
+        <div className="border-b border-[var(--color-border)] px-5 py-4">
+          <h3 className="text-sm font-semibold text-[var(--color-text)]">
+            Recoverable Balances
           </h3>
+          <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+            {outstandingAdvances.length} active advance
+            {outstandingAdvances.length === 1 ? "" : "s"}
+          </p>
         </div>
 
-        <div className="divide-y">
-          {outstandingAdvances.map(
-            (advance) => (
-              <div
-                key={advance.id}
-                className="flex flex-col gap-4 p-5 lg:flex-row lg:items-center lg:justify-between"
-              >
-                <div>
-                  <p
-                    className="font-medium"
-                    style={{
-                      color:
-                        "var(--color-text)",
-                    }}
-                  >
-                    {advance.employeeName}
-                  </p>
+        {outstandingAdvances.length === 0 ? (
+          <div className="px-5 py-12 text-center text-sm text-[var(--color-text-muted)]">
+            No disbursed advances awaiting repayment.
+          </div>
+        ) : (
+          <ul className="divide-y divide-[var(--color-border)]">
+            {outstandingAdvances.map((advance) => {
+              const left = advance.amount - advance.recovered;
+              const isSelected = advance.id === selectedId;
 
-                  <p
-                    className="mt-1 text-xs"
-                    style={{
-                      color:
-                        "var(--color-text-muted)",
-                    }}
-                  >
-                    {advance.id} ·{" "}
-                    {advance.type}
-                  </p>
-                </div>
-
-                <div className="text-sm">
-                  <span
-                    style={{
-                      color:
-                        "var(--color-text-muted)",
-                    }}
-                  >
-                    Outstanding
-                  </span>
-
-                  <p
-                    className="mt-1 font-semibold"
-                    style={{
-                      color:
-                        "var(--color-text)",
-                    }}
-                  >
-                    {formatCurrency(
-                      advance.amount -
-                        advance.recovered,
-                    )}
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    onViewDetails(advance)
-                  }
-                  className="inline-flex items-center gap-2 self-start rounded-lg border px-3 py-2 text-sm lg:self-auto"
-                  style={{
-                    borderColor:
-                      "var(--color-border)",
-                    color:
-                      "var(--color-text-secondary)",
-                  }}
+              return (
+                <li
+                  key={advance.id}
+                  className={`px-5 py-3.5 transition-colors ${
+                    isSelected ? "bg-[var(--color-brand-soft)]" : ""
+                  }`}
                 >
-                  <Eye size={15} />
-                  Details
-                </button>
-              </div>
-            ),
-          )}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-sm font-medium text-[var(--color-text)]">
+                        {advance.employeeName}
+                      </p>
+                      <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+                        <span className="font-mono">{advance.advanceCode}</span> ·{" "}
+                        {advance.type}
+                      </p>
+                    </div>
 
-          {outstandingAdvances.length ===
-            0 && (
-            <div className="px-6 py-12 text-center">
-              <p
-                className="text-sm"
-                style={{
-                  color:
-                    "var(--color-text-muted)",
-                }}
-              >
-                No outstanding advances.
-              </p>
-            </div>
-          )}
-        </div>
-      </div>
+                    <span className="shrink-0 text-sm font-semibold tabular-nums text-[var(--color-text)]">
+                      {formatTZS(left)}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 flex items-center gap-3 text-xs">
+                    {canManage && (
+                      <button
+                        type="button"
+                        onClick={() => handleSelectAdvance(advance)}
+                        className="font-medium text-[var(--color-brand)] hover:underline"
+                      >
+                        {isSelected ? "Selected" : "Select"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onViewDetails(advance)}
+                      className="text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
+                    >
+                      Details
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </aside>
     </div>
   );
 }
