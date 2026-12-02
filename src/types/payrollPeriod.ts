@@ -1,3 +1,5 @@
+import type { PayFrequency } from "../services/timeSettings";
+
 export type PayrollPeriodStatus = "Open" | "Closed" | "Locked";
 export type PayrollPeriodFrequency = "Monthly" | "Fortnightly" | "Weekly";
 
@@ -38,14 +40,25 @@ export function formatLocalDate(year: number, month: number, day: number) {
   return `${year}-${pad2(month + 1)}-${pad2(day)}`;
 }
 
+export function toPeriodFrequency(payFrequency?: PayFrequency): PayrollPeriodFrequency {
+  if (payFrequency === "fortnightly") return "Fortnightly";
+  if (payFrequency === "weekly") return "Weekly";
+  return "Monthly";
+}
+
 export function buildMonthlyPeriodDraft(
   year: number,
   month: number,
-  options?: { payDay?: number; cutOffDay?: number },
+  options?: {
+    payFrequency?: PayFrequency;
+    payDay?: number;
+    cutOffDay?: number;
+  },
 ): PayrollPeriodDraft {
   const daysInMonth = new Date(year, month + 1, 0).getDate();
   const startDate = formatLocalDate(year, month, 1);
   const endDate = formatLocalDate(year, month, daysInMonth);
+  const frequency = toPeriodFrequency(options?.payFrequency);
 
   const clampDay = (day?: number) =>
     day && Number.isInteger(day) && day >= 1
@@ -55,11 +68,11 @@ export function buildMonthlyPeriodDraft(
   return {
     periodCode:      `PER-${year}${pad2(month + 1)}`,
     name:            `${MONTHS[month]} ${year}`,
-    frequency:       "Monthly",
+    frequency,
     startDate,
     endDate,
-    paymentDate:     clampDay(options?.payDay),
-    inputCutoffDate: clampDay(options?.cutOffDay),
+    paymentDate:     frequency === "Monthly" ? clampDay(options?.payDay) : endDate,
+    inputCutoffDate: frequency === "Monthly" ? clampDay(options?.cutOffDay) : endDate,
     notes:           "",
   };
 }

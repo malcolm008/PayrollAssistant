@@ -103,7 +103,22 @@ async function ensureOpenPeriod(
     if (existing.status !== "Open") {
       throw new Error(blockedMessage(existing.status));
     }
-    return mapRow(existing);
+
+    // Keep open period dates/frequency aligned with current Time Settings.
+    const needsSync =
+      existing.frequency !== draft.frequency ||
+      existing.payment_date !== draft.paymentDate ||
+      existing.input_cutoff_date !== draft.inputCutoffDate;
+
+    if (!needsSync) {
+      return mapRow(existing);
+    }
+
+    return syncOpenPayrollPeriod(companyId, existing.id, {
+      frequency:       draft.frequency,
+      paymentDate:     draft.paymentDate,
+      inputCutoffDate: draft.inputCutoffDate,
+    });
   }
 
   const { data: inserted, error: insertError } = await supabase
@@ -140,6 +155,37 @@ async function setActivePointer(companyId: string, payrollPeriodId: string): Pro
     );
 
   if (error) throw new Error(error.message);
+}
+
+/**
+ * Update frequency, paymentDate, and inputCutoffDate on an Open period
+ * (used when Time Settings change or when loading an Open period).
+ */
+export async function syncOpenPayrollPeriod(
+  companyId: string,
+  periodId: string,
+  patch: {
+    frequency: PayrollPeriodFrequency;
+    paymentDate: string;
+    inputCutoffDate: string;
+  },
+): Promise<PayrollPeriod> {
+  const { data, error } = await supabase
+    .from("payroll_periods")
+    .update({
+      frequency:         patch.frequency,
+      payment_date:      patch.paymentDate,
+      input_cutoff_date: patch.inputCutoffDate,
+      updated_at:        new Date().toISOString(),
+    })
+    .eq("id", periodId)
+    .eq("company_id", companyId)
+    .eq("status", "Open")
+    .select(COLUMNS)
+    .single();
+
+  if (error) throw new Error(error.message);
+  return mapRow(data as unknown as PayrollPeriodRow);
 }
 
 /** Create (if new) and activate a payroll period for the company. */

@@ -26,10 +26,16 @@ import {
   X,
 } from "lucide-react";
 
-import { type PayrollPeriod, MONTHS, type PayrollPeriodStatus } from "../../types/payrollPeriod";
-
-const STORAGE_KEY = "payroll-periods";
-const ACTIVE_PERIOD_KEY = "payroll-active-period";
+import {
+  type PayrollPeriod,
+  MONTHS,
+  type PayrollPeriodStatus,
+  buildMonthlyPeriodDraft,
+} from "../../types/payrollPeriod";
+import { useAuth } from "../../hooks/useAuth";
+import { usePayrollPeriod } from "../../hooks/usePayrollPeriod";
+import { useTimeSettings } from "../../hooks/useTimeSettings";
+import { hasModuleAccess } from "../../lib/permissions";
 
 function localDate(year: number, month: number, day: number) {
   return `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
@@ -43,36 +49,6 @@ function periodDates(year: number, month: number) {
   const startDate = localDate(year, month, 1);
   const endDate = localDate(year, month, new Date(year, month + 1, 0).getDate());
   return { startDate, endDate };
-}
-
-function makePeriod(year: number, month: number): PayrollPeriod {
-  const now = new Date().toISOString();
-  const { startDate, endDate } = periodDates(year, month);
-  return {
-    id: `PER-${year}${String(month + 1).padStart(2, "0")}`,
-    name: monthName(year, month),
-    frequency: "Monthly",
-    startDate,
-    endDate,
-    paymentDate: endDate,
-    inputCutoffDate: endDate,
-    status: "Open",
-    notes: "",
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
-function loadPeriods(): PayrollPeriod[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter((item): item is PayrollPeriod => Boolean(item) && typeof item.id === "string" && typeof item.startDate === "string" && typeof item.endDate === "string" && ["Open", "Closed", "Locked"].includes(item.status));
-  } catch {
-    return [];
-  }
 }
 
 function formatDate(value: string) {
@@ -507,14 +483,26 @@ const cycleSteps = [
 ========================================================= */
  
 export default function PayrollPeriodPage() {
-  const [periods, setPeriods] = useState<PayrollPeriod[]>(loadPeriods);
-  const [activePeriodId, setActivePeriodId] = useState<string | null>(() =>
-    window.localStorage.getItem(ACTIVE_PERIOD_KEY),
-  );
+  const { user } = useAuth();
+  const canManage = hasModuleAccess(user, "payroll", 3);
+
+  const {
+    periods,
+    activePeriodId,
+    activePeriod,
+    loading,
+    error: loadError,
+    selectActivePeriod,
+    rolloverActivePeriod,
+    syncActivePeriodDates,
+  } = usePayrollPeriod();
+  const { settings: timeSettings, loading: timeLoading } = useTimeSettings();
+
   const [showChangeModal, setShowChangeModal] = useState(false);
   const [showRolloverModal, setShowRolloverModal] = useState(false);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState(new Date().getMonth());
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
  
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
@@ -537,20 +525,6 @@ export default function PayrollPeriodPage() {
     setToasts((current) => current.filter((toast) => toast.id !== id));
   }, []);
  
-  useEffect(() => {
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(periods));
-  }, [periods]);
- 
-  useEffect(() => {
-    if (activePeriodId) window.localStorage.setItem(ACTIVE_PERIOD_KEY, activePeriodId);
-    else window.localStorage.removeItem(ACTIVE_PERIOD_KEY);
-  }, [activePeriodId]);
- 
-  const activePeriod = useMemo(
-    () => periods.find((period) => period.id === activePeriodId) ?? null,
-    [periods, activePeriodId],
-  );
- 
   const { minYear, maxYear } = useMemo(() => {
     const currentYear = new Date().getFullYear();
     return { minYear: currentYear - 5, maxYear: currentYear + 5 };
@@ -559,6 +533,59 @@ export default function PayrollPeriodPage() {
   const today = startOfToday();
  
   const progress = activePeriod ? getProgress(activePeriod, today) : null;
+
+  const periodDraftOptions = useMemo(
+    () => ({
+      payFrequency: timeSettings.payFrequency,
+      payDay: timeSettings.payDay,
+      cutOffDay: timeSettings.cutOffDay,
+    }),
+    [timeSettings.payFrequency, timeSettings.payDay, timeSettings.cutOffDay],
+  );
+
+  // If Time Settings were updated before opening this page, sync the active Open period once loaded.
+  const syncedPeriodKey = useRef("");
+  useEffect(() => {
+    if (loading || timeLoading || !canManage || !activePeriod || activePeriod.status !== "Open") {
+      return;
+    }
+
+    const start = new Date(`${activePeriod.startDate}T00:00:00`);
+    const expected = buildMonthlyPeriodDraft(
+      start.getFullYear(),
+      start.getMonth(),
+      periodDraftOptions,
+    );
+
+    const outOfSync =
+      activePeriod.frequency !== expected.frequency ||
+      activePeriod.paymentDate !== expected.paymentDate ||
+      activePeriod.inputCutoffDate !== expected.inputCutoffDate;
+
+    const key = `${activePeriod.id}|${expected.frequency}|${expected.paymentDate}|${expected.inputCutoffDate}`;
+    if (!outOfSync || syncedPeriodKey.current === key) return;
+
+    syncedPeriodKey.current = key;
+    syncActivePeriodDates({
+      frequency: expected.frequency,
+      paymentDate: expected.paymentDate,
+      inputCutoffDate: expected.inputCutoffDate,
+    }).catch((err) => {
+      pushToast(
+        "warning",
+        "Could not sync dates",
+        err instanceof Error ? err.message : "Failed to apply Time Settings to active period.",
+      );
+    });
+  }, [
+    loading,
+    timeLoading,
+    canManage,
+    activePeriod,
+    periodDraftOptions,
+    syncActivePeriodDates,
+    pushToast,
+  ]);
  
   const nextPeriod = useMemo(() => {
     if (!activePeriod) return null;
@@ -566,8 +593,12 @@ export default function PayrollPeriodPage() {
     const start = new Date(`${activePeriod.startDate}T00:00:00`);
     const next = new Date(start.getFullYear(), start.getMonth() + 1, 1);
  
-    return makePeriod(next.getFullYear(), next.getMonth());
-  }, [activePeriod]);
+    return buildMonthlyPeriodDraft(
+      next.getFullYear(),
+      next.getMonth(),
+      periodDraftOptions,
+    );
+  }, [activePeriod, periodDraftOptions]);
  
   const openChangeModal = () => {
     const month = activePeriod ? getPeriodMonth(activePeriod) : {
@@ -579,10 +610,18 @@ export default function PayrollPeriodPage() {
     setShowChangeModal(true);
   };
  
-  const saveSelectedPeriod = (event: FormEvent<HTMLFormElement>) => {
+  const saveSelectedPeriod = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const candidate = makePeriod(selectedYear, selectedMonth);
-    const existing = periods.find((period) => period.id === candidate.id);
+    if (saving) return;
+
+    const candidate = buildMonthlyPeriodDraft(
+      selectedYear,
+      selectedMonth,
+      periodDraftOptions,
+    );
+    const existing = periods.find(
+      (period) => period.periodCode === candidate.periodCode,
+    );
  
     if (existing?.status === "Locked") {
       setError("This payroll period is locked and cannot be activated.");
@@ -594,23 +633,28 @@ export default function PayrollPeriodPage() {
       return;
     }
  
-    const chosen = existing ?? candidate;
     const previousName = activePeriod?.name;
- 
-    setPeriods((current) => existing
-      ? current.map((period) => period.id === existing.id
-          ? { ...period, status: "Open", updatedAt: new Date().toISOString() }
-          : period)
-      : [...current, chosen]);
-    setActivePeriodId(chosen.id);
-    setShowChangeModal(false);
-    pushToast(
-      "success",
-      "Payroll period changed",
-      previousName
-        ? `${previousName} → ${chosen.name}`
-        : `${chosen.name} is now the active period`,
-    );
+
+    setSaving(true);
+    setError("");
+
+    try {
+      const chosen = await selectActivePeriod(candidate);
+      setShowChangeModal(false);
+      pushToast(
+        "success",
+        "Payroll period changed",
+        previousName
+          ? `${previousName} → ${chosen.name}`
+          : `${chosen.name} is now the active period`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to activate payroll period.",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
  
   const openRolloverModal = () => {
@@ -625,49 +669,52 @@ export default function PayrollPeriodPage() {
     setShowRolloverModal(true);
   };
  
-  const confirmRollover = () => {
-    if (!activePeriod) return;
-    const currentStart = new Date(`${activePeriod.startDate}T00:00:00`);
-    const nextMonthDate = new Date(currentStart.getFullYear(), currentStart.getMonth() + 1, 1);
-    const next = makePeriod(nextMonthDate.getFullYear(), nextMonthDate.getMonth());
-    const existing = periods.find((period) => period.id === next.id);
+  const confirmRollover = async () => {
+    if (!activePeriod || !nextPeriod || saving) return;
+
+    const existing = periods.find(
+      (period) => period.periodCode === nextPeriod.periodCode,
+    );
  
     if (existing?.status === "Locked" || existing?.status === "Closed") {
       pushToast(
         "danger",
         "Rollover blocked",
-        `${next.name} already exists and is ${existing.status.toLowerCase()}. It cannot be used for rollover.`,
+        `${nextPeriod.name} already exists and is ${existing.status.toLowerCase()}. It cannot be used for rollover.`,
       );
       setShowRolloverModal(false);
       return;
     }
- 
-    setPeriods((current) => {
-      const closedCurrent = current.map((period) => period.id === activePeriod.id
-        ? { ...period, status: "Closed" as const, updatedAt: new Date().toISOString() }
-        : period);
-      return existing
-        ? closedCurrent.map((period) => period.id === existing.id
-            ? { ...period, status: "Open" as const, updatedAt: new Date().toISOString() }
-            : period)
-        : [...closedCurrent, next];
-    });
-    setActivePeriodId(next.id);
-    setShowRolloverModal(false);
-    pushToast(
-      "success",
-      "Payroll rolled over",
-      `${activePeriod.name} closed. ${next.name} is now active.`,
-    );
+
+    setSaving(true);
+    try {
+      const { closedPeriod, nextPeriod: opened } = await rolloverActivePeriod(nextPeriod);
+      setShowRolloverModal(false);
+      pushToast(
+        "success",
+        "Payroll rolled over",
+        `${closedPeriod.name} closed. ${opened.name} is now active.`,
+      );
+    } catch (err) {
+      pushToast(
+        "danger",
+        "Rollover failed",
+        err instanceof Error ? err.message : "Failed to roll over payroll period.",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
  
   /* ---------- change-modal derived state ---------- */
  
   const selectedPeriodName = monthName(selectedYear, selectedMonth);
   const selectedDates = periodDates(selectedYear, selectedMonth);
-  const selectedId = `PER-${selectedYear}${pad2(selectedMonth + 1)}`;
-  const selectedStored = periods.find((period) => period.id === selectedId);
-  const selectedIsActive = selectedId === activePeriodId;
+  const selectedCode = `PER-${selectedYear}${pad2(selectedMonth + 1)}`;
+  const selectedStored = periods.find((period) => period.periodCode === selectedCode);
+  const selectedIsActive = Boolean(
+    selectedStored && selectedStored.id === activePeriodId,
+  );
  
   const changeAlerts: { kind: FeedbackKind; title: string; message: string }[] = [];
  
@@ -724,7 +771,7 @@ export default function PayrollPeriodPage() {
   /* ---------- rollover derived state ---------- */
  
   const existingNext = nextPeriod
-    ? periods.find((period) => period.id === nextPeriod.id)
+    ? periods.find((period) => period.periodCode === nextPeriod.periodCode)
     : undefined;
  
   const rolloverBlocked =
@@ -773,7 +820,15 @@ export default function PayrollPeriodPage() {
         </div>
       </header>
  
-      {activePeriod && progress && nextPeriod ? (
+      {loading ? (
+        <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] px-6 py-16 text-center text-sm text-[var(--color-text-secondary)]">
+          Loading payroll period…
+        </section>
+      ) : loadError ? (
+        <Alert kind="danger" title="Unable to load payroll periods">
+          {loadError}
+        </Alert>
+      ) : activePeriod && progress && nextPeriod ? (
         <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_300px]">
           {/* MAIN */}
           <div className="space-y-6">
@@ -846,25 +901,27 @@ export default function PayrollPeriodPage() {
                   </span>
                 </p>
  
-                <div className="flex flex-wrap gap-3">
-                  <button
-                    type="button"
-                    onClick={openChangeModal}
-                    className="inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] px-4 py-2.5 text-xs font-semibold text-[var(--color-text)] transition-colors hover:bg-[var(--color-surface-hover)]"
-                  >
-                    <CalendarDays size={15} />
-                    Change Period
-                  </button>
- 
-                  <button
-                    type="button"
-                    onClick={openRolloverModal}
-                    className="inline-flex items-center gap-2 rounded-lg bg-[var(--color-brand)] px-4 py-2.5 text-xs font-semibold text-[var(--color-bg)] transition-opacity hover:opacity-90"
-                  >
-                    <RefreshCw size={15} />
-                    Roll Over
-                  </button>
-                </div>
+                {canManage && (
+                  <div className="flex flex-wrap gap-3">
+                    <button
+                      type="button"
+                      onClick={openChangeModal}
+                      className="inline-flex items-center gap-2 rounded-lg border border-[var(--color-border-strong)] px-4 py-2.5 text-xs font-semibold text-[var(--color-text)] transition-colors hover:bg-[var(--color-surface-hover)]"
+                    >
+                      <CalendarDays size={15} />
+                      Change Period
+                    </button>
+  
+                    <button
+                      type="button"
+                      onClick={openRolloverModal}
+                      className="inline-flex items-center gap-2 rounded-lg bg-[var(--color-brand)] px-4 py-2.5 text-xs font-semibold text-[var(--color-bg)] transition-opacity hover:opacity-90"
+                    >
+                      <RefreshCw size={15} />
+                      Roll Over
+                    </button>
+                  </div>
+                )}
               </div>
             </section>
  
@@ -931,7 +988,7 @@ export default function PayrollPeriodPage() {
                 <div className="flex items-center justify-between py-2.5 text-xs">
                   <dt className="text-[var(--color-text-muted)]">Period ID</dt>
                   <dd className="font-mono font-medium text-[var(--color-text)]">
-                    {activePeriod.id}
+                    {activePeriod.periodCode}
                   </dd>
                 </div>
               </dl>
@@ -978,17 +1035,21 @@ export default function PayrollPeriodPage() {
           </h2>
  
           <p className="mx-auto mt-2 max-w-sm text-sm text-[var(--color-text-secondary)]">
-            Select the month you’re processing to get started.
+            {canManage
+              ? "Select the month you’re processing to get started."
+              : "Ask an administrator or payroll officer to open a payroll period."}
           </p>
  
-          <button
-            type="button"
-            onClick={openChangeModal}
-            className="mt-6 inline-flex items-center gap-2 rounded-lg bg-[var(--color-brand)] px-5 py-3 text-sm font-semibold text-[var(--color-bg)] transition-opacity hover:opacity-90"
-          >
-            <CalendarDays size={16} />
-            Select Payroll Period
-          </button>
+          {canManage && (
+            <button
+              type="button"
+              onClick={openChangeModal}
+              className="mt-6 inline-flex items-center gap-2 rounded-lg bg-[var(--color-brand)] px-5 py-3 text-sm font-semibold text-[var(--color-bg)] transition-opacity hover:opacity-90"
+            >
+              <CalendarDays size={16} />
+              Select Payroll Period
+            </button>
+          )}
         </section>
       )}
  
@@ -1035,10 +1096,12 @@ export default function PayrollPeriodPage() {
  
               <div className="grid grid-cols-3 gap-2 sm:grid-cols-4">
                 {MONTHS.map((month, index) => {
-                  const id = `PER-${selectedYear}${pad2(index + 1)}`;
-                  const stored = periods.find((period) => period.id === id);
+                  const code = `PER-${selectedYear}${pad2(index + 1)}`;
+                  const stored = periods.find((period) => period.periodCode === code);
                   const tag =
-                    id === activePeriodId ? "Active" : (stored?.status ?? "New");
+                    stored && stored.id === activePeriodId
+                      ? "Active"
+                      : (stored?.status ?? "New");
                   const selected = index === selectedMonth;
  
                   return (
@@ -1106,18 +1169,19 @@ export default function PayrollPeriodPage() {
             <div className="flex justify-end gap-2 border-t border-[var(--color-border)] p-5">
               <button
                 type="button"
+                disabled={saving}
                 onClick={() => setShowChangeModal(false)}
-                className="rounded-lg border border-[var(--color-border)] px-4 py-2.5 text-xs font-semibold text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-surface-hover)]"
+                className="rounded-lg border border-[var(--color-border)] px-4 py-2.5 text-xs font-semibold text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-surface-hover)] disabled:opacity-40"
               >
                 Cancel
               </button>
  
               <button
                 type="submit"
-                disabled={!canSubmitChange}
+                disabled={!canSubmitChange || saving}
                 className="rounded-lg bg-[var(--color-brand)] px-4 py-2.5 text-xs font-semibold text-[var(--color-bg)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
               >
-                Set Active Period
+                {saving ? "Saving…" : "Set Active Period"}
               </button>
             </div>
           </form>
@@ -1173,8 +1237,9 @@ export default function PayrollPeriodPage() {
           <div className="flex justify-end gap-2 border-t border-[var(--color-border)] p-5">
             <button
               type="button"
+              disabled={saving}
               onClick={() => setShowRolloverModal(false)}
-              className="rounded-lg border border-[var(--color-border)] px-4 py-2.5 text-xs font-semibold text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-surface-hover)]"
+              className="rounded-lg border border-[var(--color-border)] px-4 py-2.5 text-xs font-semibold text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-surface-hover)] disabled:opacity-40"
             >
               Cancel
             </button>
@@ -1182,10 +1247,10 @@ export default function PayrollPeriodPage() {
             <button
               type="button"
               onClick={confirmRollover}
-              disabled={rolloverBlocked}
+              disabled={rolloverBlocked || saving}
               className="rounded-lg bg-[var(--color-brand)] px-4 py-2.5 text-xs font-semibold text-[var(--color-bg)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             >
-              Confirm Rollover
+              {saving ? "Rolling over…" : "Confirm Rollover"}
             </button>
           </div>
         </ModalFrame>

@@ -37,6 +37,7 @@ import { CompanyConfigurationModal } from "../components/dashboard/companyConfig
 import { TimeSettingsModal } from "../components/dashboard/TimeSettingsModal";
 import { TerminalBenefitsModal } from "../components/dashboard/TerminalBenefitsModal";
 import { useAuth } from "../hooks/useAuth";
+import { usePayrollPeriod } from "../hooks/usePayrollPeriod";
 import { isSystemAdmin } from "../lib/permissions";
 
 const incrementEmployees: IncrementEmployee[] = [
@@ -149,19 +150,8 @@ export function DashboardPage() {
   const [showTimeConfig, setShowTimeConfig] = useState(false);
   const [showTerminalConfig, setShowTerminalConfig] = useState(false);
 
-  const activePeriodName = (() => {
-    try {
-      const id = window.localStorage.getItem("payroll_active_period");
-      if (!id) return null;
-      const raw = window.localStorage.getItem("payroll_periods");
-      if (!raw) return null;
-      const periods = JSON.parse(raw) as Array<{id: string; name: string }>;
-
-      return periods.find((p) => p.id === id)?.name ?? null;
-    } catch {
-      return null;
-    }
-  })();
+  const { activePeriod } = usePayrollPeriod();
+  const activePeriodName = activePeriod?.name ?? null;
 
   const navigate = useNavigate();
   
@@ -390,7 +380,7 @@ export function DashboardPage() {
             
             {showPensionReceipts && (
               <PensionReceiptsModal
-                payrollPeriod="September 2026"
+                payrollPeriod={activePeriodName ?? "Not set"}
                 onClose={() => setShowPensionReceipts(false)}
               />
             )}
@@ -406,7 +396,7 @@ export function DashboardPage() {
 
             {canAdmin && showIncomeTax && (
               <IncomeTaxParametersModal
-                payrollPeriod="September 2026"
+                payrollPeriod={activePeriodName ?? "Not set"}
                 onClose={() => setShowIncomeTax(false)}
                 onSave={(bands) => {
                   console.log("Save tax bands", bands);

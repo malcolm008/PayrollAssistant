@@ -1,5 +1,9 @@
 import { createContext } from "react";
-import type { PayrollPeriod, PayrollPeriodDraft } from "../types/payrollPeriod";
+import type {
+  PayrollPeriod,
+  PayrollPeriodDraft,
+  PayrollPeriodFrequency,
+} from "../types/payrollPeriod";
 
 export interface PayrollPeriodContextValue {
   periods: PayrollPeriod[];
@@ -13,6 +17,11 @@ export interface PayrollPeriodContextValue {
     closedPeriod: PayrollPeriod;
     nextPeriod: PayrollPeriod;
   }>;
+  syncActivePeriodDates: (patch: {
+    frequency: PayrollPeriodFrequency;
+    paymentDate: string;
+    inputCutoffDate: string;
+  }) => Promise<PayrollPeriod | null>;
   refreshPeriods: () => Promise<void>;
 }
 

@@ -8,11 +8,16 @@ import {
 
 import { useAuth } from "../hooks/useAuth";
 import { PayrollPeriodContext } from "./PayrollPeriodContext";
-import type { PayrollPeriod, PayrollPeriodDraft } from "../types/payrollPeriod";
+import type {
+  PayrollPeriod,
+  PayrollPeriodDraft,
+  PayrollPeriodFrequency,
+} from "../types/payrollPeriod";
 import {
   fetchPayrollPeriodsData,
   activatePayrollPeriod,
   rolloverPayrollPeriod,
+  syncOpenPayrollPeriod,
 } from "../services/payrollPeriods";
 
 const byStartDesc = (a: PayrollPeriod, b: PayrollPeriod) =>
@@ -128,6 +133,27 @@ export function PayrollPeriodProvider({
     [companyId, visibleActiveId],
   );
 
+  const syncActivePeriodDates = useCallback(
+    async (patch: {
+      frequency: PayrollPeriodFrequency;
+      paymentDate: string;
+      inputCutoffDate: string;
+    }) => {
+      if (!companyId || !activePeriod || activePeriod.status !== "Open") {
+        return null;
+      }
+
+      const updated = await syncOpenPayrollPeriod(
+        companyId,
+        activePeriod.id,
+        patch,
+      );
+      setPeriods((current) => upsertPeriodInList(current, updated));
+      return updated;
+    },
+    [companyId, activePeriod],
+  );
+
   const value = useMemo(
     () => ({
       periods: activePeriods,
@@ -137,6 +163,7 @@ export function PayrollPeriodProvider({
       error,
       selectActivePeriod,
       rolloverActivePeriod,
+      syncActivePeriodDates,
       refreshPeriods,
     }),
     [
@@ -147,6 +174,7 @@ export function PayrollPeriodProvider({
       error,
       selectActivePeriod,
       rolloverActivePeriod,
+      syncActivePeriodDates,
       refreshPeriods,
     ],
   );
