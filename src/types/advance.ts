@@ -15,6 +15,7 @@ export type RepaymentMethod =
 
 export interface AdvanceRepayment {
   id: string;
+  payrollPeriodId?: string;
   date: string;
   amount: number;
   method: RepaymentMethod;
@@ -24,6 +25,9 @@ export interface AdvanceRepayment {
 
 export interface AdvanceRecord {
   id: string;
+  advanceCode: string;
+  payrollPeriodId?: string;
+  advanceTypeId?: string;
 
   employeeNumber: string;
   employeeName: string;

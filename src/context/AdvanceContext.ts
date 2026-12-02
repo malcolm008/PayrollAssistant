@@ -10,6 +10,8 @@ import type {
 import type { AdvanceType } from "../types/advanceTypes";
 
 export interface CreateAdvanceInput {
+  payrollPeriodId?: string;
+  advanceTypeId?: string;
   employeeNumber: string;
   employeeName: string;
   department: string;
@@ -46,13 +48,16 @@ export interface AdvanceContextValue {
   deleteAdvanceType: (id: string) => Promise<void>;
   toggleAdvanceType: (id: string) => Promise<void>;
 
-  // Employee advance transactions
+  // Employee advance transactions (Supabase-backed)
   advances: AdvanceRecord[];
+  advancesLoading: boolean;
+  advancesError: string;
 
   createAdvance: (
     data: CreateAdvanceInput,
     submitForApproval?: boolean,
-  ) => AdvanceRecord;
+    initialStatus?: "Draft" | "Pending Approval" | "Approved",
+  ) => Promise<AdvanceRecord>;
 
   updateAdvanceStatus: (
     id: string,
@@ -61,16 +66,15 @@ export interface AdvanceContextValue {
       approvedBy?: string;
       rejectionReason?: string;
     },
-  ) => void;
+  ) => Promise<void>;
 
   recordRepayment: (
     advanceId: string,
     repayment: Omit<AdvanceRepayment, "id">,
-  ) => void;
+  ) => Promise<void>;
 
   getAdvance: (id: string) => AdvanceRecord | undefined;
-
-  refreshAdvances: () => void;
+  refreshAdvances: () => Promise<void>;
 }
 
 export const AdvanceContext =
