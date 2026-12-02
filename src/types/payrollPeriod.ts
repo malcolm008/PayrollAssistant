@@ -1,21 +1,65 @@
 export type PayrollPeriodStatus = "Open" | "Closed" | "Locked";
+export type PayrollPeriodFrequency = "Monthly" | "Fortnightly" | "Weekly";
 
 export const MONTHS = [
-    "January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December",
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
 ];
 
 export interface PayrollPeriod {
-    id: string;
-    name: string;
-    frequency: "Monthly";
-    startDate: string;
-    endDate: string;
-    paymentDate: string;
-    inputCutoffDate: string;
-    status: PayrollPeriodStatus;
-    notes: string;
-    createdAt: string;
-    updatedAt: string;
+  id: string;
+  periodCode: string;
+  name: string;
+  frequency: PayrollPeriodFrequency;
+  startDate: string;
+  endDate: string;
+  paymentDate: string;
+  inputCutoffDate: string;
+  status: PayrollPeriodStatus;
+  notes: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
+export interface PayrollPeriodDraft {
+  periodCode: string;
+  name: string;
+  frequency: PayrollPeriodFrequency;
+  startDate: string;
+  endDate: string;
+  paymentDate: string;
+  inputCutoffDate: string;
+  notes: string;
+}
+
+const pad2 = (value: number) => String(value).padStart(2, "0");
+
+export function formatLocalDate(year: number, month: number, day: number) {
+  return `${year}-${pad2(month + 1)}-${pad2(day)}`;
+}
+
+export function buildMonthlyPeriodDraft(
+  year: number,
+  month: number,
+  options?: { payDay?: number; cutOffDay?: number },
+): PayrollPeriodDraft {
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const startDate = formatLocalDate(year, month, 1);
+  const endDate = formatLocalDate(year, month, daysInMonth);
+
+  const clampDay = (day?: number) =>
+    day && Number.isInteger(day) && day >= 1
+      ? formatLocalDate(year, month, Math.min(day, daysInMonth))
+      : endDate;
+
+  return {
+    periodCode:      `PER-${year}${pad2(month + 1)}`,
+    name:            `${MONTHS[month]} ${year}`,
+    frequency:       "Monthly",
+    startDate,
+    endDate,
+    paymentDate:     clampDay(options?.payDay),
+    inputCutoffDate: clampDay(options?.cutOffDay),
+    notes:           "",
+  };
+}

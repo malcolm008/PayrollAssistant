@@ -19,12 +19,14 @@ import { PaymentMethodProvider } from "./context/PaymentMethodProvider";
 import { EmployeeProvider } from "./context/EmployeeProvider";
 import { TerminationProvider } from "./context/TerminationProvider";
 import { PaymentVariablesProvider } from "./context/PaymentVariableProvider";
+import { PayrollPeriodProvider } from "./context/PayrollPeriodProvider";
 
 function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
         <ThemeProvider>
+          <PayrollPeriodProvider>
           <AllowanceTypeProvider>
             <DeductionTypeProvider>
               <AdvanceProvider>
@@ -62,6 +64,7 @@ function App() {
               </AdvanceProvider>
             </DeductionTypeProvider>
           </AllowanceTypeProvider>
+          </PayrollPeriodProvider>
         </ThemeProvider>
       </AuthProvider>
     </BrowserRouter>
