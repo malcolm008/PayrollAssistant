@@ -373,9 +373,6 @@ export function ApprovingManagersModal({
                       {currentTaskMeta.label}
                     </h3>
                   </div>
-                  <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                    {currentTaskMeta.description}
-                  </p>
                 </div>
 
                 {/* Search & filter */}

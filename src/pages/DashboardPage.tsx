@@ -405,12 +405,7 @@ export function DashboardPage() {
 
             {canAdmin && showIncomeTax && (
               <IncomeTaxParametersModal
-                payrollPeriod={activePeriodName ?? "Not set"}
                 onClose={() => setShowIncomeTax(false)}
-                onSave={(bands) => {
-                  console.log("Save tax bands", bands);
-                  setShowIncomeTax(false);
-                }}
               />
             )}
             {canAdmin && showSystemUsers && (
