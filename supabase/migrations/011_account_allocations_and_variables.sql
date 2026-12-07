@@ -185,3 +185,4 @@ create policy "Admins can delete payroll variable sets"
 
 grant select, insert, update, delete on public.payroll_variable_sets to authenticated;
 grant select, insert, update, delete on public.payroll_variable_sets to service_role;
+

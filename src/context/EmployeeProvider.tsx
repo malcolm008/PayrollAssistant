@@ -1,72 +1,128 @@
 import {
-    useCallback,
-    useEffect,
-    useMemo,
-    useState,
-    type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
 } from "react";
-import { initialEmployees } from "../data/employees";
+
+import { useAuth } from "../hooks/useAuth";
+import {
+  createEmployeeRow,
+  deleteEmployeeRow,
+  fetchEmployees,
+  updateEmployeeRow,
+} from "../services/employees";
 import type { Employee } from "../types/employees";
 import { EmployeeContext } from "./EmployeeContext";
 
-const STORAGE_KEY = "payroll_employees";
-
-function loadEmployees(): Employee[] {
-    try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-
-        if (!stored) {
-            return initialEmployees;
-        }
-
-        const parsed = JSON.parse(stored);
-
-        if (!Array.isArray(parsed)) {
-            return initialEmployees;
-        }
-
-        return parsed;
-    } catch {
-        return initialEmployees;
-    }
-}
-
 export function EmployeeProvider({ children }: { children: ReactNode }) {
-    const [employees, setEmployees] = useState<Employee[]>(loadEmployees);
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? null;
 
-    useEffect(() => {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(employees));
-    }, [employees]);
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [loadedCompanyId, setLoadedCompanyId] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-    const addEmployee = useCallback((employee: Employee) => {
-        setEmployees((current) => [...current, employee]);
-    }, []);
+  const loading = Boolean(companyId) && loadedCompanyId !== companyId;
 
-    const updateEmployee = useCallback((employee: Employee) => {
-        setEmployees((current) => current.map((item) => item.id === employee.id ? employee : item));
-    }, []);
+  useEffect(() => {
+    if (!companyId) return;
 
-    const deleteEmployee = useCallback((employeeId: string) => {
-        setEmployees((current) => current.filter((employee) => employee.id !== employeeId));
-    }, []);
+    let cancelled = false;
 
-    const getEmployee = useCallback((employeeId: string) => employees.find((employee) => employee.id === employeeId), [employees]);
+    async function load() {
+      try {
+        const rows = await fetchEmployees(companyId!);
+        if (!cancelled) {
+          setEmployees(rows);
+          setError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load employees.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadedCompanyId(companyId);
+      }
+    }
 
-    const value = useMemo(() => ({
-        employees,
-        addEmployee,
-        updateEmployee,
-        getEmployee,
-        deleteEmployee,
-    }), [
-        employees,
-        addEmployee,
-        updateEmployee,
-        getEmployee,
-        deleteEmployee,
-    ]);
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
 
-    return (
-        <EmployeeContext.Provider value={value}> {children} </EmployeeContext.Provider>
-    );
+  const activeEmployees = useMemo(
+    () => (companyId ? employees : []),
+    [companyId, employees],
+  );
+
+  const addEmployee = useCallback(
+    async (employee: Employee): Promise<Employee> => {
+      if (!companyId) throw new Error("No active company selected.");
+      const created = await createEmployeeRow(companyId, employee);
+      setEmployees((current) => [...current, created]);
+      return created;
+    },
+    [companyId],
+  );
+
+  const updateEmployee = useCallback(
+    async (employee: Employee): Promise<Employee> => {
+      if (!companyId) throw new Error("No active company selected.");
+      const updated = await updateEmployeeRow(companyId, employee);
+      setEmployees((current) =>
+        current.map((item) => (item.id === employee.id ? updated : item)),
+      );
+      return updated;
+    },
+    [companyId],
+  );
+
+  const deleteEmployee = useCallback(
+    async (employeeId: string) => {
+      if (!companyId) throw new Error("No active company selected.");
+      await deleteEmployeeRow(companyId, employeeId);
+      setEmployees((current) =>
+        current.filter((employee) => employee.id !== employeeId),
+      );
+    },
+    [companyId],
+  );
+
+  const getEmployee = useCallback(
+    (employeeId: string) =>
+      activeEmployees.find((employee) => employee.id === employeeId),
+    [activeEmployees],
+  );
+
+  const value = useMemo(
+    () => ({
+      employees: activeEmployees,
+      loading,
+      error,
+      addEmployee,
+      updateEmployee,
+      getEmployee,
+      deleteEmployee,
+    }),
+    [
+      activeEmployees,
+      loading,
+      error,
+      addEmployee,
+      updateEmployee,
+      getEmployee,
+      deleteEmployee,
+    ],
+  );
+
+  return (
+    <EmployeeContext.Provider value={value}>
+      {children}
+    </EmployeeContext.Provider>
+  );
 }

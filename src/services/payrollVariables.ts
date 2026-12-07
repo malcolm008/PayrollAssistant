@@ -221,3 +221,4 @@ export async function deletePayrollVariableSetRow(id: string): Promise<void> {
 
   raiseError(error, "Failed to delete variable.");
 }
+

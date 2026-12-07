@@ -1,5 +1,6 @@
 import {
   ChevronDown,
+  ChevronRight,
   Edit3,
   Plus,
   Search,
@@ -29,8 +30,14 @@ const fullNameOf = (employee: Employee) =>
   `${employee.name} ${employee.surname}`;
 
 export function EmployeesPage() {
-  const { employees, addEmployee, updateEmployee, deleteEmployee } =
-    useEmployees();
+  const {
+    employees,
+    loading,
+    error: loadError,
+    addEmployee,
+    updateEmployee,
+    deleteEmployee,
+  } = useEmployees();
 
   const [view, setView] = useState<View>("employees");
 
@@ -38,22 +45,36 @@ export function EmployeesPage() {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
   const [departmentFilter, setDepartmentFilter] = useState("All");
   const [employmentFilter, setEmploymentFilter] = useState("All");
+  const [expandedDepartments, setExpandedDepartments] = useState<Set<string>>(
+    () => new Set(),
+  );
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(
     null,
   );
+  const [actionError, setActionError] = useState("");
 
   const detailRef = useRef<HTMLDivElement>(null);
 
   const departments = useMemo(
-    () => ["All", ...new Set(employees.map((e) => e.department))],
+    () => [
+      "All",
+      ...new Set(
+        employees.map((e) => e.department).filter(Boolean),
+      ),
+    ],
     [employees],
   );
 
   const employmentTypes = useMemo(
-    () => ["All", ...new Set(employees.map((e) => e.employmentType))],
+    () => [
+      "All",
+      ...new Set(
+        employees.map((e) => e.employmentType).filter(Boolean),
+      ),
+    ],
     [employees],
   );
 
@@ -93,9 +114,10 @@ export function EmployeesPage() {
     const byDepartment = new Map<string, Employee[]>();
 
     for (const employee of filteredEmployees) {
-      const list = byDepartment.get(employee.department) ?? [];
+      const dept = employee.department || "Unassigned";
+      const list = byDepartment.get(dept) ?? [];
       list.push(employee);
-      byDepartment.set(employee.department, list);
+      byDepartment.set(dept, list);
     }
 
     return [...byDepartment.entries()]
@@ -139,6 +161,31 @@ export function EmployeesPage() {
     setEmploymentFilter("All");
   };
 
+  const isSearching = search.trim() !== "";
+  const allExpanded =
+    groups.length > 0 &&
+    groups.every(([dept]) => expandedDepartments.has(dept));
+
+  const toggleDepartment = (department: string) => {
+    setExpandedDepartments((current) => {
+      const next = new Set(current);
+      if (next.has(department)) {
+        next.delete(department);
+      } else {
+        next.add(department);
+      }
+      return next;
+    });
+  };
+
+  const toggleAllDepartments = () => {
+    if (allExpanded) {
+      setExpandedDepartments(new Set());
+    } else {
+      setExpandedDepartments(new Set(groups.map(([dept]) => dept)));
+    }
+  };
+
   const selectEmployee = (id: string) => {
     setSelectedId(id);
 
@@ -148,24 +195,37 @@ export function EmployeesPage() {
     }
   };
 
-  const handleDelete = (employee: Employee) => {
+  const handleDelete = async (employee: Employee) => {
     const confirmed = window.confirm(
       `Remove ${fullNameOf(employee)}? This can't be undone.`,
     );
 
     if (!confirmed) return;
 
-    deleteEmployee(employee.id);
+    setActionError("");
+    try {
+      await deleteEmployee(employee.id);
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Failed to remove employee.",
+      );
+    }
   };
 
-  const handleAddEmployee = (employee: Employee) => {
-    addEmployee(employee);
-    setSelectedId(employee.id);
+  const handleAddEmployee = async (employee: Employee) => {
+    const created = await addEmployee(employee);
+    setSelectedId(created.id);
+    setExpandedDepartments((current) => {
+      const next = new Set(current);
+      next.add(created.department || "Unassigned");
+      return next;
+    });
     setShowAddModal(false);
   };
 
-  const handleUpdateEmployee = (employee: Employee) => {
-    updateEmployee(employee);
+  const handleUpdateEmployee = async (employee: Employee) => {
+    const updated = await updateEmployee(employee);
+    setSelectedId(updated.id);
     setEditingEmployee(null);
   };
 
@@ -212,189 +272,270 @@ export function EmployeesPage() {
         })}
       </div>
 
-      {/* People */}
-      {view === "employees" && employees.length === 0 && (
-        <div className="py-20 text-center">
-          <p className="text-sm font-medium text-[var(--color-text)]">
-            No employees yet
-          </p>
-
-          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-            Add your first employee to start building the roster.
-          </p>
-
-          <div className="mt-5 flex justify-center">
-            <Button onClick={() => setShowAddModal(true)}>
-              <Plus size={16} />
-              Add employee
-            </Button>
-          </div>
+      {/* Loading / Load error */}
+      {view === "employees" && loading && (
+        <div className="py-20 text-center text-sm text-[var(--color-text-secondary)]">
+          Loading employees…
         </div>
       )}
 
-      {view === "employees" && employees.length > 0 && (
-        <div className="mt-8 grid gap-10 lg:grid-cols-[19rem_minmax(0,1fr)]">
-          {/* Roster */}
-          <aside className="lg:sticky lg:top-6 lg:self-start">
-            <div className="relative">
+      {view === "employees" && !loading && loadError && (
+        <div className="mt-6 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 p-5 text-sm text-[var(--color-danger)]">
+          {loadError}
+        </div>
+      )}
+
+      {/* People */}
+      {view === "employees" &&
+        !loading &&
+        !loadError &&
+        employees.length === 0 && (
+          <div className="py-20 text-center">
+            <p className="text-sm font-medium text-[var(--color-text)]">
+              No employees yet
+            </p>
+
+            <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
+              Add your first employee to start building the roster.
+            </p>
+
+            <div className="mt-5 flex justify-center">
               <Button onClick={() => setShowAddModal(true)}>
                 <Plus size={16} />
                 Add employee
               </Button>
             </div>
-
-            <div className="mt-4 relative">
-              <Search
-                size={16}
-                className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
-              />
-
-              <Input
-                placeholder="Search by name | role | number"
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                className="pl-10"
-              />
-            </div>
-
-            <div
-              role="group"
-              aria-label="Status"
-              className="mt-4 flex gap-5 text-sm"
-            >
-              {(["All", "Active", "Inactive"] as StatusFilter[]).map(
-                (status) => {
-                  const isOn = statusFilter === status;
-
-                  return (
-                    <button
-                      key={status}
-                      type="button"
-                      aria-pressed={isOn}
-                      onClick={() => setStatusFilter(status)}
-                      className={`transition-colors ${
-                        isOn
-                          ? "font-medium text-[var(--color-text)] underline decoration-[var(--color-brand)] decoration-2 underline-offset-[6px]"
-                          : "text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
-                      }`}
-                    >
-                      {status}
-                    </button>
-                  );
-                },
-              )}
-            </div>
-
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              <FilterSelect
-                label="Department"
-                allLabel="All departments"
-                value={departmentFilter}
-                options={departments}
-                onChange={setDepartmentFilter}
-              />
-
-              <FilterSelect
-                label="Employment type"
-                allLabel="All types"
-                value={employmentFilter}
-                options={employmentTypes}
-                onChange={setEmploymentFilter}
-              />
-            </div>
-
-            <div className="mt-6 lg:max-h-[calc(100vh-19rem)] lg:overflow-y-auto">
-              {groups.length === 0 ? (
-                <div className="py-6">
-                  <p className="text-sm text-[var(--color-text-secondary)]">
-                    No one matches these filters.
-                  </p>
-
-                  {hasFilters && (
-                    <button
-                      type="button"
-                      onClick={clearFilters}
-                      className="mt-2 text-sm font-medium text-[var(--color-brand)] hover:underline"
-                    >
-                      Clear filters
-                    </button>
-                  )}
-                </div>
-              ) : (
-                groups.map(([department, list]) => (
-                  <section key={department} className="mb-5 last:mb-0">
-                    <h3 className="mb-1 flex items-baseline justify-between px-3 text-xs text-[var(--color-brand)]">
-                      <span>{department}</span>
-                      <span className="tabular-nums">{list.length}</span>
-                    </h3>
-
-                    <ul>
-                      {list.map((employee) => {
-                        const isSelected = employee.id === selected?.id;
-                        const isInactive = employee.status !== "Active";
-
-                        return (
-                          <li key={employee.id}>
-                            <button
-                              type="button"
-                              onClick={() => selectEmployee(employee.id)}
-                              aria-current={isSelected ? "true" : undefined}
-                              className={`flex w-full items-baseline justify-between gap-3 border-l-2 py-2 pl-3 pr-2 text-left transition-colors ${
-                                isSelected
-                                  ? "border-[var(--color-brand)] bg-[var(--color-surface-raised)]"
-                                  : "border-transparent hover:bg-[var(--color-surface-hover)]"
-                              }`}
-                            >
-                              <span className="min-w-0">
-                                <span
-                                  className={`block truncate text-sm ${
-                                    isSelected ? "font-semibold" : "font-medium"
-                                  } ${
-                                    isInactive
-                                      ? "text-[var(--color-text-muted)]"
-                                      : "text-[var(--color-text)]"
-                                  }`}
-                                >
-                                  {fullNameOf(employee)}
-                                </span>
-                              </span>
-
-                              {isInactive && (
-                                <span className="shrink-0 text-xs text-[var(--color-text-muted)]">
-                                  Inactive
-                                </span>
-                              )}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  </section>
-                ))
-              )}
-            </div>
-
-          </aside>
-
-          {/* Detail */}
-          <div
-            ref={detailRef}
-            className="min-w-0 scroll-mt-6 lg:border-l lg:border-[var(--color-border)] lg:pl-10"
-          >
-            {selected ? (
-              <EmployeeDetail
-                employee={selected}
-                onEdit={() => setEditingEmployee(selected)}
-                onRemove={() => handleDelete(selected)}
-              />
-            ) : (
-              <p className="text-sm text-[var(--color-text-muted)]">
-                Nobody to show. Adjust the filters to see a record.
-              </p>
-            )}
           </div>
-        </div>
-      )}
+        )}
+
+      {view === "employees" &&
+        !loading &&
+        !loadError &&
+        employees.length > 0 && (
+          <div className="mt-8 grid gap-10 lg:grid-cols-[19rem_minmax(0,1fr)]">
+            {/* Roster */}
+            <aside className="lg:sticky lg:top-6 lg:self-start">
+              <div className="relative">
+                <Button onClick={() => setShowAddModal(true)}>
+                  <Plus size={16} />
+                  Add employee
+                </Button>
+              </div>
+
+              <div className="relative mt-4">
+                <Search
+                  size={16}
+                  className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
+                />
+
+                <Input
+                  placeholder="Search by name | role | number"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                  className="pl-10"
+                />
+              </div>
+
+              <div
+                role="group"
+                aria-label="Status"
+                className="mt-4 flex gap-5 text-sm"
+              >
+                {(["All", "Active", "Inactive"] as StatusFilter[]).map(
+                  (status) => {
+                    const isOn = statusFilter === status;
+
+                    return (
+                      <button
+                        key={status}
+                        type="button"
+                        aria-pressed={isOn}
+                        onClick={() => setStatusFilter(status)}
+                        className={`transition-colors ${
+                          isOn
+                            ? "font-medium text-[var(--color-text)] underline decoration-[var(--color-brand)] decoration-2 underline-offset-[6px]"
+                            : "text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
+                        }`}
+                      >
+                        {status}
+                      </button>
+                    );
+                  },
+                )}
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                <FilterSelect
+                  label="Department"
+                  allLabel="All departments"
+                  value={departmentFilter}
+                  options={departments}
+                  onChange={setDepartmentFilter}
+                />
+
+                <FilterSelect
+                  label="Employment type"
+                  allLabel="All types"
+                  value={employmentFilter}
+                  options={employmentTypes}
+                  onChange={setEmploymentFilter}
+                />
+              </div>
+
+              {groups.length > 1 && !isSearching && (
+                <div className="mt-4 flex items-center justify-between px-1 text-xs text-[var(--color-text-muted)]">
+                  <span>{groups.length} departments</span>
+                  <button
+                    type="button"
+                    onClick={toggleAllDepartments}
+                    className="font-medium text-[var(--color-brand)] hover:underline"
+                  >
+                    {allExpanded ? "Collapse all" : "Expand all"}
+                  </button>
+                </div>
+              )}
+
+              <div className="mt-3 lg:max-h-[calc(100vh-20rem)] lg:overflow-y-auto">
+                {groups.length === 0 ? (
+                  <div className="py-6">
+                    <p className="text-sm text-[var(--color-text-secondary)]">
+                      No one matches these filters.
+                    </p>
+
+                    {hasFilters && (
+                      <button
+                        type="button"
+                        onClick={clearFilters}
+                        className="mt-2 text-sm font-medium text-[var(--color-brand)] hover:underline"
+                      >
+                        Clear filters
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {groups.map(([department, list]) => {
+                      const isExpanded =
+                        isSearching ||
+                        departmentFilter !== "All" ||
+                        expandedDepartments.has(department);
+
+                      return (
+                        <section
+                          key={department}
+                          className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)]"
+                        >
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleDepartment(department)}
+                            className="flex w-full items-center justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              {isExpanded ? (
+                                <ChevronDown
+                                  size={14}
+                                  className="shrink-0 text-[var(--color-brand)]"
+                                />
+                              ) : (
+                                <ChevronRight
+                                  size={14}
+                                  className="shrink-0 text-[var(--color-text-muted)]"
+                                />
+                              )}
+                              <span className="truncate text-xs font-semibold text-[var(--color-brand)]">
+                                {department}
+                              </span>
+                            </span>
+
+                            <span className="shrink-0 rounded-full bg-[var(--color-brand-soft)] px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--color-brand)]">
+                              {list.length}
+                            </span>
+                          </button>
+
+                          {isExpanded && (
+                            <ul className="border-t border-[var(--color-border)] py-1">
+                              {list.map((employee) => {
+                                const isSelected = employee.id === selected?.id;
+                                const isInactive =
+                                  employee.status !== "Active";
+
+                                return (
+                                  <li key={employee.id}>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        selectEmployee(employee.id)
+                                      }
+                                      aria-current={
+                                        isSelected ? "true" : undefined
+                                      }
+                                      className={`flex w-full items-baseline justify-between gap-3 border-l-2 py-2 pl-3 pr-2.5 text-left transition-colors ${
+                                        isSelected
+                                          ? "border-[var(--color-brand)] bg-[var(--color-surface-raised)]"
+                                          : "border-transparent hover:bg-[var(--color-surface-hover)]"
+                                      }`}
+                                    >
+                                      <span className="min-w-0">
+                                        <span
+                                          className={`block truncate text-sm ${
+                                            isSelected
+                                              ? "font-semibold"
+                                              : "font-medium"
+                                          } ${
+                                            isInactive
+                                              ? "text-[var(--color-text-muted)]"
+                                              : "text-[var(--color-text)]"
+                                          }`}
+                                        >
+                                          {fullNameOf(employee)}
+                                        </span>
+                                      </span>
+
+                                      {isInactive && (
+                                        <span className="shrink-0 text-xs text-[var(--color-text-muted)]">
+                                          Inactive
+                                        </span>
+                                      )}
+                                    </button>
+                                  </li>
+                                );
+                              })}
+                            </ul>
+                          )}
+                        </section>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </aside>
+
+            {/* Detail */}
+            <div
+              ref={detailRef}
+              className="min-w-0 scroll-mt-6 lg:border-l lg:border-[var(--color-border)] lg:pl-10"
+            >
+              {actionError && (
+                <div className="mb-4 rounded-lg border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 px-4 py-3 text-xs text-[var(--color-danger)]">
+                  {actionError}
+                </div>
+              )}
+
+              {selected ? (
+                <EmployeeDetail
+                  employee={selected}
+                  onEdit={() => setEditingEmployee(selected)}
+                  onRemove={() => handleDelete(selected)}
+                />
+              ) : (
+                <p className="text-sm text-[var(--color-text-muted)]">
+                  Nobody to show. Adjust the filters to see a record.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
 
       {/* Training */}
       {view === "training" && (
@@ -425,8 +566,6 @@ export function EmployeesPage() {
 
 /* =========================================================
    EMPLOYEE DETAIL
-   Reads like a record: who they are, then a payslip-style
-   breakdown of pay, then the supporting facts.
 ========================================================= */
 
 interface EmployeeDetailProps {
@@ -437,11 +576,6 @@ interface EmployeeDetailProps {
 
 function EmployeeDetail({ employee, onEdit, onRemove }: EmployeeDetailProps) {
   const isActive = employee.status === "Active";
-
-  const allowanceTotal = employee.allowances.reduce(
-    (sum, allowance) => sum + allowance.amount,
-    0,
-  );
 
   return (
     <article>
@@ -461,6 +595,8 @@ function EmployeeDetail({ employee, onEdit, onRemove }: EmployeeDetailProps) {
             />
             <span>
               <span className="tabular-nums">{employee.employeeNumber}</span>
+              {employee.jobTitle ? ` · ${employee.jobTitle}` : ""}
+              {employee.department ? ` · ${employee.department}` : ""}
             </span>
           </p>
         </div>
@@ -482,37 +618,15 @@ function EmployeeDetail({ employee, onEdit, onRemove }: EmployeeDetailProps) {
         </div>
       </header>
 
-      <Section title="Pay">
-        <ul className="space-y-2 text-sm">
-          <PayLine
-            label="Basic salary"
-            value={formatCurrency(employee.salary)}
-          />
-
-          {employee.allowances.map((allowance) => (
-            <PayLine
-              key={allowance.allowanceTypeId}
-              label={allowance.allowanceTypeId}
-              value={formatCurrency(allowance.amount)}
-            />
-          ))}
-        </ul>
-
-        {employee.allowances.length > 0 && (
-          <div className="mt-3 flex items-baseline justify-between gap-3 border-t border-[var(--color-border-strong)] pt-3 text-sm font-semibold text-[var(--color-text)]">
-            <span>Basic plus allowances</span>
-            <span className="tabular-nums">
-              {formatCurrency(employee.salary + allowanceTotal)}
-            </span>
-          </div>
-        )}
-
+      <Section title="Employment & Leave">
         <Facts
-          className="mt-6"
           items={[
-            ["Paid overtime", employee.paidOvertime ? "Yes" : "No"],
-            ["SDL exemption", employee.sdlExemption ? "Yes" : "No"],
+            ["Employment type", employee.employmentType || "—"],
+            ["Department", employee.department || "—"],
+            ["Job title", employee.jobTitle || "—"],
+            ["Cost code", employee.costCode || "—"],
             ["Leave entitlement", `${employee.leaveDaysEntitled} days`],
+            ["Status", employee.status],
           ]}
         />
       </Section>
@@ -527,23 +641,23 @@ function EmployeeDetail({ employee, onEdit, onRemove }: EmployeeDetailProps) {
         />
       </Section>
 
-      <Section title="Statutory and personal">
+      <Section title="Statutory & Personal">
         <Facts
           items={[
             ["National ID number", employee.nationalIdNumber || "—"],
             ["TIN number", employee.tinNumber || "—"],
             ["WCF number", employee.wcfNumber || "—"],
+            ["SDL exemption", employee.sdlExemption ? "Yes" : "No"],
             ["Gender", employee.gender],
             ["Date of birth", employee.dateOfBirth || "—"],
           ]}
         />
       </Section>
 
-      <Section title="Work and housing">
+      <Section title="Residence & Housing">
         <Facts
           items={[
-            ["Cost code", employee.costCode || "—"],
-            ["Currency", employee.currency],
+            ["Residence", employee.residence || "—"],
             ["Company house", employee.companyHouse ? "Yes" : "No"],
             [
               "Rent for rented house",
@@ -571,22 +685,6 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
       {children}
     </section>
-  );
-}
-
-// A payslip line: label, dotted leader, amount.
-function PayLine({ label, value }: { label: string; value: string }) {
-  return (
-    <li className="flex items-end gap-3">
-      <span className="text-[var(--color-text-secondary)]">{label}</span>
-
-      <span
-        aria-hidden="true"
-        className="mb-1.5 flex-1 border-b border-dotted border-[var(--color-border-strong)]"
-      />
-
-      <span className="tabular-nums text-[var(--color-text)]">{value}</span>
-    </li>
   );
 }
 
