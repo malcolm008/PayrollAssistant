@@ -1,142 +1,137 @@
 import {
-    useCallback,
-    useEffect,
-    useMemo,
-    useState,
-    type ReactNode
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
 } from "react";
 
+import { useAuth } from "../hooks/useAuth";
+import {
+  createAccountAllocation,
+  deleteAccountAllocationRow,
+  fetchAccountAllocations,
+  updateAccountAllocationRow,
+} from "../services/financeSetup";
 import type { AccountAllocation } from "../types/accountAllocation";
 import { AccountAllocationContext } from "./AccountAllocationContext";
 
-const STORAGE_KEY =  "payroll_account_allocations";
-
-function normalizeAllocation(
-    allocation: Partial<AccountAllocation>
-): AccountAllocation {
-    return {
-        id: allocation.id ?? crypto.randomUUID(),
-        code: allocation.code ?? "",
-        description: allocation.description ?? "",
-        allocationType: allocation.allocationType ?? "other",
-        costCenterId: allocation.costCenterId ?? "",
-        debitGLAccountId: allocation.debitGLAccountId ?? "",
-        creditGLAccountId: allocation.creditGLAccountId ?? "",
-        active: allocation.active ?? true,
-    };
-}
-
-function loadAllocations(): AccountAllocation[] {
-    try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-
-        if (!stored) {
-            return [];
-        }
-
-        const parsed = JSON.parse(stored);
-
-        if (!Array.isArray) {
-            return [];
-        }
-
-        return parsed.map(normalizeAllocation);
-    } catch {
-        return [];
-    }
-}
+const byCode = (a: AccountAllocation, b: AccountAllocation) =>
+  a.code.localeCompare(b.code);
 
 export function AccountAllocationProvider({
-    children,
+  children,
 }: {
-    children: ReactNode;
+  children: ReactNode;
 }) {
-    const [allocations, setAllocations] =
-        useState<AccountAllocation[]>(loadAllocations);
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? null;
 
-    useEffect(() => {
-        localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(allocations)
-        );
-    }, [allocations]);
+  const [allocations, setAllocations] = useState<AccountAllocation[]>([]);
+  const [loadedCompanyId, setLoadedCompanyId] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-    const addAllocation = useCallback(
-        (allocation: Omit<AccountAllocation, "id">) => {
-        const newAllocation: AccountAllocation = {
-            ...allocation,
-            id: crypto.randomUUID(),
-        };
+  const loading = Boolean(companyId) && loadedCompanyId !== companyId;
 
-        setAllocations((current) => [
-            ...current,
-            newAllocation,
-        ]);
-        },
-        []
-    );
+  useEffect(() => {
+    if (!companyId) return;
 
-    const updateAllocation = useCallback(
-        (
-        id: string,
-        allocation: Omit<AccountAllocation, "id">
-        ) => {
-        setAllocations((current) =>
-            current.map((item) =>
-            item.id === id
-                ? {
-                    ...allocation,
-                    id,
-                }
-                : item
-            )
-        );
-        },
-        []
-    );
+    let cancelled = false;
 
-    const deleteAllocation = useCallback((id: string) => {
-        setAllocations((current) =>
-        current.filter((item) => item.id !== id)
-        );
-    }, []);
+    async function load() {
+      try {
+        const rows = await fetchAccountAllocations(companyId!);
+        if (!cancelled) {
+          setAllocations(rows);
+          setError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load account allocations.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadedCompanyId(companyId);
+      }
+    }
 
-    const toggleAllocationStatus = useCallback(
-        (id: string) => {
-        setAllocations((current) =>
-            current.map((item) =>
-            item.id === id
-                ? {
-                    ...item,
-                    active: !item.active,
-                }
-                : item
-            )
-        );
-        },
-        []
-    );
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
 
-    const value = useMemo(
-        () => ({
-        allocations,
-        addAllocation,
-        updateAllocation,
-        deleteAllocation,
-        toggleAllocationStatus,
-        }),
-        [
-        allocations,
-        addAllocation,
-        updateAllocation,
-        deleteAllocation,
-        toggleAllocationStatus,
-        ]
-    );
+  const activeList = useMemo(
+    () => (companyId ? allocations : []),
+    [companyId, allocations],
+  );
 
-    return (
-        <AccountAllocationContext.Provider value={value}>
-        {children}
-        </AccountAllocationContext.Provider>
-    );
+  const addAllocation = useCallback(
+    async (allocation: Omit<AccountAllocation, "id">) => {
+      if (!companyId) throw new Error("No active company selected.");
+      const created = await createAccountAllocation(companyId, allocation);
+      setAllocations((current) => [...current, created].sort(byCode));
+    },
+    [companyId],
+  );
+
+  const updateAllocation = useCallback(
+    async (id: string, allocation: Omit<AccountAllocation, "id">) => {
+      const updated = await updateAccountAllocationRow(id, allocation);
+      setAllocations((current) =>
+        current.map((item) => (item.id === id ? updated : item)).sort(byCode),
+      );
+    },
+    [],
+  );
+
+  const deleteAllocation = useCallback(async (id: string) => {
+    await deleteAccountAllocationRow(id);
+    setAllocations((current) => current.filter((item) => item.id !== id));
+  }, []);
+
+  const toggleAllocationStatus = useCallback(
+    async (id: string) => {
+      const target = activeList.find((item) => item.id === id);
+      if (!target) return;
+
+      const updated = await updateAccountAllocationRow(id, {
+        active: !target.active,
+      });
+      setAllocations((current) =>
+        current.map((item) => (item.id === id ? updated : item)),
+      );
+    },
+    [activeList],
+  );
+
+  const value = useMemo(
+    () => ({
+      allocations: activeList,
+      loading,
+      error,
+      addAllocation,
+      updateAllocation,
+      deleteAllocation,
+      toggleAllocationStatus,
+    }),
+    [
+      activeList,
+      loading,
+      error,
+      addAllocation,
+      updateAllocation,
+      deleteAllocation,
+      toggleAllocationStatus,
+    ],
+  );
+
+  return (
+    <AccountAllocationContext.Provider value={value}>
+      {children}
+    </AccountAllocationContext.Provider>
+  );
 }

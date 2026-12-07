@@ -75,6 +75,8 @@ export function AccountAllocationModal({
 }: AccountAllocationModalProps) {
   const {
     allocations,
+    loading,
+    error: loadError,
     addAllocation,
     updateAllocation,
     deleteAllocation,
@@ -93,7 +95,9 @@ export function AccountAllocationModal({
     null,
   );
   const [form, setForm] = useState<AllocationForm>(emptyForm);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [listError, setListError] = useState("");
 
   const editingItem = typeof editing === "object" ? editing : null;
 
@@ -171,8 +175,9 @@ export function AccountAllocationModal({
     setError("");
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (saving) return;
 
     const code = form.code.trim();
     const description = form.description.trim();
@@ -216,13 +221,44 @@ export function AccountAllocationModal({
       active: form.active,
     };
 
-    if (editingItem) {
-      updateAllocation(editingItem.id, payload);
-    } else {
-      addAllocation(payload);
-    }
+    setSaving(true);
+    setError("");
 
-    closeForm();
+    try {
+      if (editingItem) {
+        await updateAllocation(editingItem.id, payload);
+      } else {
+        await addAllocation(payload);
+      }
+
+      closeForm();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Something went wrong.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleToggle = async (id: string) => {
+    setListError("");
+    try {
+      await toggleAllocationStatus(id);
+    } catch (err) {
+      setListError(
+        err instanceof Error ? err.message : "Failed to update allocation status.",
+      );
+    }
+  };
+
+  const handleDelete = async (id: string) => {
+    setListError("");
+    try {
+      await deleteAllocation(id);
+    } catch (err) {
+      setListError(
+        err instanceof Error ? err.message : "Failed to delete allocation.",
+      );
+    }
   };
 
   return (
@@ -231,7 +267,15 @@ export function AccountAllocationModal({
       onClose={onClose}
       maxWidth="max-w-4xl"
     >
-      {editing === null ? (
+      {loading ? (
+        <div className="py-14 text-center text-sm text-[var(--color-text-secondary)]">
+          Loading account allocations…
+        </div>
+      ) : loadError ? (
+        <div className="py-10 text-center">
+          <FormError message={loadError} />
+        </div>
+      ) : editing === null ? (
         <div>
           {/* Toolbar */}
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
@@ -274,6 +318,10 @@ export function AccountAllocationModal({
                 New allocation
               </Button>
             </div>
+          </div>
+
+          <div className="mt-3">
+            <FormError message={listError} />
           </div>
 
           {/* List */}
@@ -351,13 +399,13 @@ export function AccountAllocationModal({
 
                     <ActiveT
                       active={allocation.active}
-                      onToggle={() => toggleAllocationStatus(allocation.id)}
+                      onToggle={() => handleToggle(allocation.id)}
                     />
 
                     <RowActions
                       name={allocation.code}
                       onEdit={() => openEdit(allocation)}
-                      onDelete={() => deleteAllocation(allocation.id)}
+                      onDelete={() => handleDelete(allocation.id)}
                     />
                   </li>
                 );
@@ -545,11 +593,11 @@ export function AccountAllocationModal({
           <FormError message={error} />
 
           <div className="flex justify-end gap-2 border-t border-[var(--color-border)] pt-5">
-            <Button type="button" variant="ghost" onClick={closeForm}>
+            <Button type="button" variant="ghost" onClick={closeForm} disabled={saving}>
               Cancel
             </Button>
 
-            <Button type="submit">
+            <Button type="submit" loading={saving}>
               {editingItem ? "Save changes" : "Create allocation"}
             </Button>
           </div>

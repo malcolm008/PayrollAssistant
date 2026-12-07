@@ -27,6 +27,8 @@ export function PaymentVariablesModal({
 }: PaymentVariablesModalProps) {
     const {
         paymentVariables,
+        loading,
+        error: loadError,
         addPaymentVariable,
         updatePaymentVariable,
         deletePaymentVariable,
@@ -36,7 +38,10 @@ export function PaymentVariablesModal({
     const [showForm, setShowForm] = useState(false);
     const [editingVariable, setEditingVariable] = useState<PaymentVariable | null>(null);
     const [form, setForm] = useState(emptyForm);
+    const [saving, setSaving] = useState(false);
+    const [deleting, setDeleting] = useState(false);
     const [error, setError] = useState("");
+    const [listError, setListError] = useState("");
     const [deleteTarget, setDeleteTarget] = useState<PaymentVariable | null>(null);
 
     const filteredVariables = useMemo(() => {
@@ -67,15 +72,17 @@ export function PaymentVariablesModal({
         setError("");
     };
 
-    const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
+        if (saving) return;
         setError("");
+        setSaving(true);
 
         try {
             if (editingVariable) {
-                updatePaymentVariable(editingVariable.id, form)
+                await updatePaymentVariable(editingVariable.id, form);
             } else {
-                addPaymentVariable(form);
+                await addPaymentVariable(form);
             }
 
             closeForm();
@@ -83,14 +90,27 @@ export function PaymentVariablesModal({
             setError(
                 err instanceof Error ? err.message : "Something went wrong."
             );
+        } finally {
+            setSaving(false);
         }
     };
 
-    const handleDelete = () => {
-        if (!deleteTarget) return;
+    const handleDelete = async () => {
+        if (!deleteTarget || deleting) return;
+        setDeleting(true);
+        setListError("");
 
-        deletePaymentVariable(deleteTarget.id);
-        setDeleteTarget(null);
+        try {
+            await deletePaymentVariable(deleteTarget.id);
+            setDeleteTarget(null);
+        } catch (err) {
+            setListError(
+                err instanceof Error ? err.message : "Failed to delete payment variable."
+            );
+            setDeleteTarget(null);
+        } finally {
+            setDeleting(false);
+        }
     };
 
     return (
@@ -122,6 +142,22 @@ export function PaymentVariablesModal({
 
                 {/* Content */}
                 <div className="flex-1 space-y-5 overflow-y-auto p-6">
+
+                {loading ? (
+                    <div className="py-16 text-center text-sm text-[var(--color-text-secondary)]">
+                        Loading payment variables…
+                    </div>
+                ) : loadError ? (
+                    <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 p-4 text-center text-xs text-[var(--color-danger)]">
+                        {loadError}
+                    </div>
+                ) : (
+                <>
+                {listError && (
+                    <div className="rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/5 p-3 text-xs text-[var(--color-danger)]">
+                        {listError}
+                    </div>
+                )}
 
                 {/* Toolbar */}
                 <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -213,17 +249,19 @@ export function PaymentVariablesModal({
                     <div className="flex justify-end gap-2">
                         <button
                         type="button"
+                        disabled={saving}
                         onClick={closeForm}
-                        className="rounded-lg border border-[var(--color-border)] px-4 py-2 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]"
+                        className="rounded-lg border border-[var(--color-border)] px-4 py-2 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
                         >
                         Cancel
                         </button>
 
                         <button
                         type="submit"
-                        className="rounded-lg bg-[var(--color-brand)] px-4 py-2 text-xs font-semibold text-black hover:opacity-90"
+                        disabled={saving}
+                        className="rounded-lg bg-[var(--color-brand)] px-4 py-2 text-xs font-semibold text-black hover:opacity-90 disabled:opacity-50"
                         >
-                        {editingVariable ? "Save Changes" : "Create Variable"}
+                        {saving ? "Saving…" : editingVariable ? "Save Changes" : "Create Variable"}
                         </button>
                     </div>
                     </form>
@@ -346,6 +384,8 @@ export function PaymentVariablesModal({
                 <p className="text-[11px] text-[var(--color-text-muted)]">
                     {paymentVariables.length} payment variable(s) configured.
                 </p>
+                </>
+                )}
                 </div>
 
                 {/* Delete Confirmation */}

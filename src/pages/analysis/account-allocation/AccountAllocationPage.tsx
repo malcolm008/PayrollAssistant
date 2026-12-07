@@ -209,7 +209,7 @@ export function AccountAllocationPage() {
     setForm(emptyForm);
   }
 
-  function handleSubmit(
+  async function handleSubmit(
     event: React.FormEvent<HTMLFormElement>
   ) {
     event.preventDefault();
@@ -263,23 +263,39 @@ export function AccountAllocationPage() {
       active: form.active,
     };
 
-    if (editingAllocation) {
-      updateAllocation(
-        editingAllocation.id,
-        payload
-      );
-    } else {
-      addAllocation(payload);
-    }
+    try {
+      if (editingAllocation) {
+        await updateAllocation(
+          editingAllocation.id,
+          payload
+        );
+      } else {
+        await addAllocation(payload);
+      }
 
-    closeFormModal();
+      closeFormModal();
+    } catch (err) {
+      window.alert(
+        err instanceof Error
+          ? err.message
+          : "Failed to save account allocation."
+      );
+    }
   }
 
-  function confirmDelete() {
+  async function confirmDelete() {
     if (!deleteTarget) return;
 
-    deleteAllocation(deleteTarget.id);
-    setDeleteTarget(null);
+    try {
+      await deleteAllocation(deleteTarget.id);
+      setDeleteTarget(null);
+    } catch (err) {
+      window.alert(
+        err instanceof Error
+          ? err.message
+          : "Failed to delete account allocation."
+      );
+    }
   }
 
   const activeCostCenters = costCenters.filter(

@@ -1,4 +1,5 @@
 import { supabase } from "../lib/supabase";
+import type { AccountAllocation, AllocationType } from "../types/accountAllocation";
 import type { CostCenter } from "../types/costCenter";
 import type { GLAccount } from "../types/glAccount";
 import type { PaymentMethod, PaymentMethodType } from "../types/paymentMethod";
@@ -19,6 +20,7 @@ export type CompanyBankAccountInput = Omit<CompanyBankAccount, "id">;
 export type CostCenterInput = Omit<CostCenter, "id">;
 export type PaymentMethodInput = Omit<PaymentMethod, "id">;
 export type GLAccountInput = Omit<GLAccount, "id">;
+export type AccountAllocationInput = Omit<AccountAllocation, "id">;
 
 // ── Internal DB row shapes & helpers ─────────────────────────
 
@@ -58,11 +60,23 @@ interface GLAccountRow {
   active: boolean;
 }
 
+interface AccountAllocationRow {
+  id: string;
+  code: string;
+  description: string;
+  allocation_type: AllocationType;
+  cost_center_id: string;
+  debit_gl_account_id: string;
+  credit_gl_account_id: string;
+  active: boolean;
+}
+
 type FinanceTable =
   | "company_bank_accounts"
   | "cost_centers"
   | "payment_methods"
-  | "gl_accounts";
+  | "gl_accounts"
+  | "account_allocations";
 
 function raiseError(
   error: { message: string; code?: string } | null,
@@ -132,6 +146,17 @@ const mapGLAccount = (row: GLAccountRow): GLAccount => ({
   debit:         Number(row.debit ?? 0),
   credit:        Number(row.credit ?? 0),
   active:        row.active,
+});
+
+const mapAccountAllocation = (row: AccountAllocationRow): AccountAllocation => ({
+  id:                row.id,
+  code:              row.code,
+  description:       row.description,
+  allocationType:    row.allocation_type,
+  costCenterId:      row.cost_center_id,
+  debitGLAccountId:  row.debit_gl_account_id,
+  creditGLAccountId: row.credit_gl_account_id,
+  active:            row.active,
 });
 
 // ── Company Bank Accounts ────────────────────────────────────
@@ -388,3 +413,74 @@ export async function updateGLAccountRow(
 
 export const deleteGLAccountRow = (id: string) =>
   removeRow("gl_accounts", id);
+
+// ── Account Allocations ──────────────────────────────────────
+
+const ALLOCATION_COLUMNS =
+  "id, code, description, allocation_type, cost_center_id, debit_gl_account_id, credit_gl_account_id, active";
+
+export async function fetchAccountAllocations(
+  companyId: string,
+): Promise<AccountAllocation[]> {
+  const rows = await listRows<AccountAllocationRow>(
+    "account_allocations",
+    ALLOCATION_COLUMNS,
+    companyId,
+    "code",
+  );
+  return rows.map(mapAccountAllocation);
+}
+
+export async function createAccountAllocation(
+  companyId: string,
+  input: AccountAllocationInput,
+): Promise<AccountAllocation> {
+  const payload = {
+    company_id:           companyId,
+    code:                 input.code.trim(),
+    description:          input.description.trim(),
+    allocation_type:      input.allocationType,
+    cost_center_id:       input.costCenterId,
+    debit_gl_account_id:  input.debitGLAccountId,
+    credit_gl_account_id: input.creditGLAccountId,
+    active:               input.active,
+  };
+
+  const { data, error } = await supabase
+    .from("account_allocations")
+    .insert(payload)
+    .select(ALLOCATION_COLUMNS)
+    .single();
+
+  raiseError(error, "An allocation with this code already exists.");
+  return mapAccountAllocation(data as AccountAllocationRow);
+}
+
+export async function updateAccountAllocationRow(
+  id: string,
+  input: Partial<AccountAllocationInput>,
+): Promise<AccountAllocation> {
+  const patch: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  };
+  if (input.code !== undefined) patch.code = input.code.trim();
+  if (input.description !== undefined) patch.description = input.description.trim();
+  if (input.allocationType !== undefined) patch.allocation_type = input.allocationType;
+  if (input.costCenterId !== undefined) patch.cost_center_id = input.costCenterId;
+  if (input.debitGLAccountId !== undefined) patch.debit_gl_account_id = input.debitGLAccountId;
+  if (input.creditGLAccountId !== undefined) patch.credit_gl_account_id = input.creditGLAccountId;
+  if (input.active !== undefined) patch.active = input.active;
+
+  const { data, error } = await supabase
+    .from("account_allocations")
+    .update(patch)
+    .eq("id", id)
+    .select(ALLOCATION_COLUMNS)
+    .single();
+
+  raiseError(error, "An allocation with this code already exists.");
+  return mapAccountAllocation(data as AccountAllocationRow);
+}
+
+export const deleteAccountAllocationRow = (id: string) =>
+  removeRow("account_allocations", id);

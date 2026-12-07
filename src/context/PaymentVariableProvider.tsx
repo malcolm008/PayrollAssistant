@@ -1,105 +1,164 @@
-import { useMemo, useEffect, useState, type ReactNode } from "react";
-import type { CreatePaymentVariableInput, PaymentVariable } from "../types/paymentVariables";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
+
+import { useAuth } from "../hooks/useAuth";
+import {
+  createPaymentVariableRow,
+  deletePaymentVariableRow,
+  fetchPaymentVariables,
+  updatePaymentVariableRow,
+} from "../services/payrollVariables";
+import type {
+  CreatePaymentVariableInput,
+  PaymentVariable,
+} from "../types/paymentVariables";
 import { PaymentVariableContext } from "./PaymentVariableContext";
 
-const STORAGE_KEY = "payroll-payment-variables";
-
-function loadPaymentVairbles(): PaymentVariable[] {
-    try {
-        const stored = localStorage.getItem(STORAGE_KEY);
-        
-        if (!stored) return [];
-
-        const parsed = JSON.parse(stored);
-
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
+function reindex(list: PaymentVariable[]): PaymentVariable[] {
+  return list.map((item, idx) => ({ ...item, index: idx + 1 }));
 }
 
 export function PaymentVariablesProvider({
-    children,
+  children,
 }: {
-    children: ReactNode;
-})  {
-    const [paymentVariables, setPaymentVariables] = useState<PaymentVariable[]>(loadPaymentVairbles);
+  children: ReactNode;
+}) {
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? null;
 
-    useEffect(() => {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(paymentVariables));
-    }, [paymentVariables]);
+  const [paymentVariables, setPaymentVariables] = useState<PaymentVariable[]>(
+    [],
+  );
+  const [loadedCompanyId, setLoadedCompanyId] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-    const addPaymentVariable = (data: CreatePaymentVariableInput) => {
-        const normalizedName = data.name.trim();
+  const loading = Boolean(companyId) && loadedCompanyId !== companyId;
 
-        if (!normalizedName) {
-            throw new Error("Payment variable name is required");
+  useEffect(() => {
+    if (!companyId) return;
+
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const rows = await fetchPaymentVariables(companyId!);
+        if (!cancelled) {
+          setPaymentVariables(rows);
+          setError("");
         }
-
-        const duplicate = paymentVariables.some(
-            (item) => item.name.toLowerCase() === normalizedName.toLowerCase()
-        );
-
-        if (duplicate) {
-            throw new Error("This payment variable already exists.");
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load payment variables.",
+          );
         }
+      } finally {
+        if (!cancelled) setLoadedCompanyId(companyId);
+      }
+    }
 
-        const nextIndex = paymentVariables.reduce((maximum, item) => Math.max(maximum, item.index), 0) + 1;
-
-        const newVariable: PaymentVariable = {
-            id: `PAY-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-            index: nextIndex,
-            name: normalizedName,
-            category: data.category,
-            active: true,
-            createdAt: new Date().toISOString(),
-        };
-
-        setPaymentVariables((current) => [...current, newVariable]);
+    load();
+    return () => {
+      cancelled = true;
     };
+  }, [companyId]);
 
-    const updatePaymentVariable = (
-        id: string,
-        updates: CreatePaymentVariableInput
-    ) => {
-        const normalizedName = updates.name.trim();
+  const activeList = useMemo(
+    () => (companyId ? paymentVariables : []),
+    [companyId, paymentVariables],
+  );
 
-        if (!normalizedName) {
-            throw new Error ("Payment variable name is required.");
-        }
+  const addPaymentVariable = useCallback(
+    async (data: CreatePaymentVariableInput) => {
+      if (!companyId) throw new Error("No active company selected.");
 
-        const duplicate = paymentVariables.some(
-            (item) => item.id !== id && item.name.toLowerCase() === normalizedName.toLowerCase()
-        );
+      const normalizedName = data.name.trim();
+      if (!normalizedName) {
+        throw new Error("Payment variable name is required.");
+      }
 
-        if (duplicate) {
-            throw new Error("Another payment variable has this name.");
-        }
+      const duplicate = activeList.some(
+        (item) => item.name.toLowerCase() === normalizedName.toLowerCase(),
+      );
+      if (duplicate) {
+        throw new Error("This payment variable already exists.");
+      }
 
-        setPaymentVariables((current) => current.map((item) => item.id === id ? {
-            ...item,
-            name: normalizedName,
-            category: updates.category,
-        }: item));
-    };
+      const created = await createPaymentVariableRow(
+        companyId,
+        data,
+        activeList.length + 1,
+      );
+      setPaymentVariables((current) => reindex([...current, created]));
+    },
+    [companyId, activeList],
+  );
 
-    const deletePaymentVariable = (id: string) => {
-        setPaymentVariables((current) => current.filter((item) => item.id !== id));
-    };
+  const updatePaymentVariable = useCallback(
+    async (id: string, updates: CreatePaymentVariableInput) => {
+      const normalizedName = updates.name.trim();
+      if (!normalizedName) {
+        throw new Error("Payment variable name is required.");
+      }
 
-    const value = useMemo(
-        () => ({
-            paymentVariables,
-            addPaymentVariable,
-            updatePaymentVariable,
-            deletePaymentVariable,
-        }),
-        [paymentVariables]
+      const duplicate = activeList.some(
+        (item) =>
+          item.id !== id &&
+          item.name.toLowerCase() === normalizedName.toLowerCase(),
+      );
+      if (duplicate) {
+        throw new Error("Another payment variable has this name.");
+      }
+
+      const target = activeList.find((item) => item.id === id);
+      const updated = await updatePaymentVariableRow(
+        id,
+        updates,
+        target?.index ?? 1,
+      );
+      setPaymentVariables((current) =>
+        reindex(current.map((item) => (item.id === id ? updated : item))),
+      );
+    },
+    [activeList],
+  );
+
+  const deletePaymentVariable = useCallback(async (id: string) => {
+    await deletePaymentVariableRow(id);
+    setPaymentVariables((current) =>
+      reindex(current.filter((item) => item.id !== id)),
     );
+  }, []);
 
-    return (
-        <PaymentVariableContext.Provider value={value}>
-        {children}
-        </PaymentVariableContext.Provider> 
-    )
+  const value = useMemo(
+    () => ({
+      paymentVariables: activeList,
+      loading,
+      error,
+      addPaymentVariable,
+      updatePaymentVariable,
+      deletePaymentVariable,
+    }),
+    [
+      activeList,
+      loading,
+      error,
+      addPaymentVariable,
+      updatePaymentVariable,
+      deletePaymentVariable,
+    ],
+  );
+
+  return (
+    <PaymentVariableContext.Provider value={value}>
+      {children}
+    </PaymentVariableContext.Provider>
+  );
 }

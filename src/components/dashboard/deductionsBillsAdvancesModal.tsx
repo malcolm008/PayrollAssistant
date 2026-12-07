@@ -30,7 +30,7 @@ const TABS: {
 ];
 
 const CATEGORY_COLOR: Record<PaymentCategory, string> = {
-    Permanent: "var(---color-brand)",
+    Permanent: "var(--color-brand)",
     Temporary: "var(--color-secondary)",
 };
 
@@ -48,13 +48,22 @@ export function DeductionsBillsAdvancesModal({
     onClose,
     initialKind = "deduction",
 }: DeductionsBillsAdvancesModalProps) {
-    const { variablesOf, addVariable, updateVariable, deleteVariable } = usePayrollVariableSets();
+    const {
+        loading,
+        error: loadError,
+        variablesOf,
+        addVariable,
+        updateVariable,
+        deleteVariable,
+    } = usePayrollVariableSets();
     const [kind, setKind] = useState<VariableKind>(initialKind);
     const [search, setSearch] = useState("");
 
     const [editing, setEditing] = useState<PayrollVariable | "new" | null>(null);
     const [form, setForm] = useState(emptyForm);
+    const [saving, setSaving] = useState(false);
     const [error, setError] = useState("");
+    const [listError, setListError] = useState("");
 
     const tab = TABS.find((item) => item.kind === kind) ?? TABS[0];
     const editingItem = typeof editing === "object" ? editing : null;
@@ -90,20 +99,33 @@ export function DeductionsBillsAdvancesModal({
         setEditing(item);
     };
 
-    const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
         event.preventDefault();
+        if (saving) return;
         setError("");
+        setSaving(true);
 
         try {
             if (editingItem) {
-                updateVariable(editingItem.id, form);
+                await updateVariable(editingItem.id, form);
             } else {
-                addVariable(kind, form);
+                await addVariable(kind, form);
             }
 
             closeForm();
         } catch (err) {
             setError(err instanceof Error ? err.message : "Something went wrong.");
+        } finally {
+            setSaving(false);
+        }
+    };
+
+    const handleDelete = async (id: string) => {
+        setListError("");
+        try {
+            await deleteVariable(id);
+        } catch (err) {
+            setListError(err instanceof Error ? err.message : "Failed to delete variable.");
         }
     };
 
@@ -144,7 +166,15 @@ export function DeductionsBillsAdvancesModal({
             })}
         </div>
 
-        {editing === null ? (
+        {loading ? (
+            <div className="py-14 text-center text-sm text-[var(--color-text-secondary)]">
+                Loading variables…
+            </div>
+        ) : loadError ? (
+            <div className="py-10 text-center">
+                <FormError message={loadError} />
+            </div>
+        ) : editing === null ? (
             <div>
             {/* Toolbar */}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -166,6 +196,10 @@ export function DeductionsBillsAdvancesModal({
                 <Plus size={16} />
                 Add {tab.singular}
                 </Button>
+            </div>
+
+            <div className="mt-3">
+                <FormError message={listError} />
             </div>
 
             {/* List */}
@@ -208,7 +242,7 @@ export function DeductionsBillsAdvancesModal({
                     <RowActions
                         name={item.name}
                         onEdit={() => openEdit(item)}
-                        onDelete={() => deleteVariable(item.id)}
+                        onDelete={() => handleDelete(item.id)}
                     />
                     </li>
                 ))}
@@ -264,11 +298,11 @@ export function DeductionsBillsAdvancesModal({
             <FormError message={error} />
 
             <div className="flex justify-end gap-2 border-t border-[var(--color-border)] pt-5">
-                <Button type="button" variant="ghost" onClick={closeForm}>
+                <Button type="button" variant="ghost" onClick={closeForm} disabled={saving}>
                 Cancel
                 </Button>
 
-                <Button type="submit">
+                <Button type="submit" loading={saving}>
                 {editingItem ? "Save changes" : `Add ${tab.singular}`}
                 </Button>
             </div>

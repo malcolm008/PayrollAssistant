@@ -427,7 +427,7 @@ export function DashboardPage() {
             FOOTER STATUS
         ========================================================= */}
         <div className="mt-10 flex flex-col gap-2 border-t border-[var(--color-border)] pt-5 text-[10px] text-[var(--color-text-muted)] sm:flex-row sm:items-center sm:justify-between">
-          <span>Payroll Management System</span>
+          <span>ME-COMPUTER SOFTWARE LTD</span>
           <span className="flex items-center gap-2">
             <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-success)]" />
             System operational

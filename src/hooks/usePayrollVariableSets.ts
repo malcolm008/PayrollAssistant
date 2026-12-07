@@ -1,84 +1,131 @@
-import { useEffect, useState } from "react";
-import  type { PaymentCategory } from "../types/paymentVariables";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-export type VariableKind = "deduction" | "bill" | "advance";
+import { useAuth } from "./useAuth";
+import {
+  createPayrollVariableRow,
+  deletePayrollVariableSetRow,
+  fetchPayrollVariableSets,
+  updatePayrollVariableSetRow,
+  type PayrollVariable,
+  type PayrollVariableInput,
+  type VariableKind,
+} from "../services/payrollVariables";
 
-export interface PayrollVariable {
-    id: string;
-    kind: VariableKind;
-    name: string;
-    category: PaymentCategory;
-}
-
-export interface PayrollVariableInput {
-    name: string;
-    category: PaymentCategory;
-}
-
-const STORAGE_KEY = "payroll_variable_sets";
-
-function load(): PayrollVariable[] {
-    try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        const parsed = saved ? JSON.parse(saved) : [];
-
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
-}
+export type { VariableKind, PayrollVariable, PayrollVariableInput };
 
 export function usePayrollVariableSets() {
-    const [items, setItems] = useState<PayrollVariable[]>(load());
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? null;
 
-    useEffect(() => {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-    }, [items]);
-    
+  const [items, setItems] = useState<PayrollVariable[]>([]);
+  const [loadedCompanyId, setLoadedCompanyId] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-    const variablesOf = (kind: VariableKind) => items.filter((item) => item.kind === kind).map((item, position) => ({ ...item, index: position + 1}));
+  const loading = Boolean(companyId) && loadedCompanyId !== companyId;
 
-    const validate = (
-        kind: VariableKind,
-        input: PayrollVariableInput,
-        ignoreId?: string,
+  useEffect(() => {
+    if (!companyId) return;
+
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const rows = await fetchPayrollVariableSets(companyId!);
+        if (!cancelled) {
+          setItems(rows);
+          setError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load deduction variables.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadedCompanyId(companyId);
+      }
+    }
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
+
+  const activeItems = useMemo(
+    () => (companyId ? items : []),
+    [companyId, items],
+  );
+
+  const variablesOf = useCallback(
+    (kind: VariableKind) =>
+      activeItems
+        .filter((item) => item.kind === kind)
+        .map((item, position) => ({ ...item, index: position + 1 })),
+    [activeItems],
+  );
+
+  const validate = useCallback(
+    (
+      kind: VariableKind,
+      input: PayrollVariableInput,
+      ignoreId?: string,
     ) => {
-        const name = input.name.trim();
+      const name = input.name.trim();
+      if (!name) throw new Error("Enter a name.");
 
-        if (!name) throw new Error("Enter a name.");
+      const duplicate = activeItems.some(
+        (item) =>
+          item.kind === kind &&
+          item.id !== ignoreId &&
+          item.name.toLowerCase() === name.toLowerCase(),
+      );
+      if (duplicate) throw new Error(`"${name}" already exists.`);
 
-        const duplicate = items.some((item) => item.kind === kind && item.id !== ignoreId && item.name.toLowerCase() === name.toLowerCase());
+      return name;
+    },
+    [activeItems],
+  );
 
-        if (duplicate) throw new Error(`"${name}" already exists.`);
+  const addVariable = useCallback(
+    async (kind: VariableKind, input: PayrollVariableInput) => {
+      if (!companyId) throw new Error("No active company selected.");
+      validate(kind, input);
 
-        return name;
-    };
+      const created = await createPayrollVariableRow(companyId, kind, input);
+      setItems((current) => [...current, created]);
+    },
+    [companyId, validate],
+  );
 
-    const addVariable = (kind: VariableKind, input: PayrollVariableInput) => {
-        const name = validate(kind, input);
+  const updateVariable = useCallback(
+    async (id: string, input: PayrollVariableInput) => {
+      const target = activeItems.find((item) => item.id === id);
+      if (!target) return;
 
-        setItems((current) => [
-            ...current,
-            { id: crypto.randomUUID(), kind, name, category: input.category },
-        ]);
-    };
+      validate(target.kind, input, id);
 
-    const updateVariable = (id: string, input: PayrollVariableInput) => {
-        const target = items.find((item) => item.id === id);
+      const updated = await updatePayrollVariableSetRow(id, input);
+      setItems((current) =>
+        current.map((item) => (item.id === id ? updated : item)),
+      );
+    },
+    [activeItems, validate],
+  );
 
-        if (!target) return;
+  const deleteVariable = useCallback(async (id: string) => {
+    await deletePayrollVariableSetRow(id);
+    setItems((current) => current.filter((item) => item.id !== id));
+  }, []);
 
-        const name = validate(target.kind, input, id);
-
-        setItems((current) => current.map((item) => item.id === id ? { ...item, name, category: input.category} : item));
-    };
-
-    const deleteVariable = (id: string) => {
-        setItems((current) => current.filter((item) => item.id !== id));
-    };
-
-    return { variablesOf, addVariable, updateVariable, deleteVariable };
+  return {
+    loading,
+    error,
+    variablesOf,
+    addVariable,
+    updateVariable,
+    deleteVariable,
+  };
 }
-
-
-
