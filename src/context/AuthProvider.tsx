@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AuthContext } from "./authContext";
 import { supabase } from "../lib/supabase";
+import { fetchUserApprovalTasks } from "../services/approvingManagers";
 import {
   fetchUserProfile,
   signInWithEmail,
@@ -142,6 +143,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCompany(selectedCompany);
   };
 
+  const refreshApprovalTasks = useCallback(async () => {
+    if (!user) return;
+    const approvingTasks = await fetchUserApprovalTasks(user.id, user.companyId);
+    setUser((current) =>
+      current && current.id === user.id
+        ? { ...current, approvingTasks }
+        : current,
+    );
+  }, [user]);
+
   return (
     <AuthContext.Provider
       value={{
@@ -152,6 +163,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         login,
         logout,
         selectCompany,
+        refreshApprovalTasks,
       }}
     >
       {children}

@@ -1,3 +1,4 @@
+import type { ApprovalTaskType } from "./approvingManager";
 import type { RoleId } from "./systemUser";
 
 export interface User {
@@ -7,6 +8,7 @@ export interface User {
   email: string;
   role: RoleId;
   status: "Active" | "Inactive";
+  approvingTasks?: ApprovalTaskType[];
 }
 
 export interface Company {
@@ -28,4 +30,5 @@ export interface AuthContextType {
   login: (email: string, password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
   selectCompany: (company: Company) => void;
+  refreshApprovalTasks: () => Promise<void>;
 }

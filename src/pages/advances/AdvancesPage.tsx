@@ -7,14 +7,15 @@ import { FormError, inputClass } from "../../components/ui/RecordModal";
 import { useAdvances } from "../../hooks/useAdvances";
 import { useAuth } from "../../hooks/useAuth";
 import { usePayrollPeriod } from "../../hooks/usePayrollPeriod";
-import { hasModuleAccess } from "../../lib/permissions";
+import { canApproveTask, hasModuleAccess } from "../../lib/permissions";
 import type { AdvanceRecord, AdvanceStatus } from "../../types/advance";
 
+import AdvanceApproval from "./AdvanceApproval";
 import AdvanceDetails from "./AdvanceDetails";
 import AdvanceForm from "./AdvanceForm";
 import AdvanceRepayment from "./AdvanceRepayment";
 
-type AdvanceView = "register" | "new" | "repayment";
+type AdvanceView = "register" | "new" | "repayment" | "approval";
 
 const formatTZS = (value: number) =>
   new Intl.NumberFormat("en-TZ", {
@@ -67,6 +68,7 @@ const ALL_STATUSES: AdvanceStatus[] = [
 export function AdvancesPage() {
   const { user } = useAuth();
   const canManage = hasModuleAccess(user, "payroll", 3);
+  const canApprove = canApproveTask(user, "advance");
   const { activePeriod } = usePayrollPeriod();
 
   const {
@@ -127,6 +129,11 @@ export function AdvancesPage() {
     [advances],
   );
   const totalOutstanding = Math.max(totalAdvanced - totalRecovered, 0);
+  const pendingApprovalCount = useMemo(
+    () =>
+      advances.filter((item) => item.status === "Pending Approval").length,
+    [advances],
+  );
   const recoverableCount = useMemo(
     () =>
       advances.filter(
@@ -144,11 +151,25 @@ export function AdvancesPage() {
     advance: AdvanceRecord,
     nextStatus: AdvanceStatus,
   ) => {
-    if (busyId || !canManage) return;
+    const isApprovalAction =
+      nextStatus === "Approved" || nextStatus === "Rejected";
+    if (busyId) return;
+    if (isApprovalAction && !canApprove) return;
+    if (!isApprovalAction && !canManage) return;
+
     setBusyId(advance.id);
     setActionError("");
     try {
-      await updateAdvanceStatus(advance.id, nextStatus);
+      await updateAdvanceStatus(advance.id, nextStatus, {
+        approvedBy:
+          nextStatus === "Approved"
+            ? (user?.name ?? "Approving Manager")
+            : undefined,
+        rejectionReason:
+          nextStatus === "Rejected"
+            ? "Request rejected during review"
+            : undefined,
+      });
     } catch (err) {
       setActionError(
         err instanceof Error ? err.message : "Failed to update advance status.",
@@ -263,6 +284,25 @@ export function AdvancesPage() {
               {recoverableCount}
             </span>
           </button>
+
+          {canApprove && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={view === "approval"}
+              onClick={() => setView("approval")}
+              className={`-mb-px border-b-2 pb-3 text-sm transition-colors ${
+                view === "approval"
+                  ? "border-[var(--color-brand)] font-semibold text-[var(--color-text)]"
+                  : "border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
+              }`}
+            >
+              Approvals
+              <span className="ml-2 text-xs tabular-nums text-[var(--color-text-muted)]">
+                {pendingApprovalCount}
+              </span>
+            </button>
+          )}
         </div>
       )}
 
@@ -428,6 +468,31 @@ export function AdvancesPage() {
                             </button>
                           )}
 
+                          {canApprove && advance.status === "Pending Approval" && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  runStatusUpdate(advance, "Approved")
+                                }
+                                className="font-medium text-[var(--color-success)] hover:underline disabled:opacity-50"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() =>
+                                  runStatusUpdate(advance, "Rejected")
+                                }
+                                className="font-medium text-[var(--color-danger)] hover:underline disabled:opacity-50"
+                              >
+                                Reject
+                              </button>
+                            </>
+                          )}
+
                           {canManage && advance.status === "Approved" && (
                             <button
                               type="button"
@@ -496,12 +561,22 @@ export function AdvancesPage() {
         />
       )}
 
+      {/* Approval queue */}
+      {view === "approval" && canApprove && (
+        <AdvanceApproval
+          onViewDetails={(advance) => setSelectedAdvanceId(advance.id)}
+        />
+      )}
+
       {/* Details modal */}
       {selectedAdvance && (
         <AdvanceDetails
           advance={selectedAdvance}
           canManage={canManage}
+          canApprove={canApprove}
           onClose={() => setSelectedAdvanceId(null)}
+          onApprove={() => runStatusUpdate(selectedAdvance, "Approved")}
+          onReject={() => runStatusUpdate(selectedAdvance, "Rejected")}
           onRecordRepayment={() => {
             const id = selectedAdvance.id;
             setSelectedAdvanceId(null);

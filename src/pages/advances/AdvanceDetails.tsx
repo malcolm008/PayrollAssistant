@@ -1,4 +1,4 @@
-import { CheckCircle2 } from "lucide-react";
+import { CheckCircle2, XCircle } from "lucide-react";
 
 import { Button } from "../../components/ui/Button";
 import { ModalShell } from "../../components/ui/RecordModal";
@@ -7,8 +7,11 @@ import type { AdvanceRecord } from "../../types/advance";
 interface AdvanceDetailsProps {
   advance: AdvanceRecord;
   canManage: boolean;
+  canApprove?: boolean;
   onClose: () => void;
   onRecordRepayment: () => void;
+  onApprove?: () => void;
+  onReject?: () => void;
 }
 
 const formatTZS = (value: number) =>
@@ -32,8 +35,11 @@ function formatDate(date: string) {
 export default function AdvanceDetails({
   advance,
   canManage,
+  canApprove = false,
   onClose,
   onRecordRepayment,
+  onApprove,
+  onReject,
 }: AdvanceDetailsProps) {
   const outstanding = Math.max(advance.amount - advance.recovered, 0);
   const recoveryPercentage =
@@ -110,7 +116,27 @@ export default function AdvanceDetails({
             value={advance.firstDeductionMonth || "—"}
           />
           <Info label="Status" value={advance.status} />
+          {advance.approvedBy && (
+            <Info label="Approved by" value={advance.approvedBy} />
+          )}
         </dl>
+
+        {canApprove && advance.status === "Pending Approval" && (onApprove || onReject) && (
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-[var(--color-border)] pt-4">
+            {onReject && (
+              <Button type="button" variant="secondary" onClick={onReject}>
+                <XCircle size={14} />
+                Reject
+              </Button>
+            )}
+            {onApprove && (
+              <Button type="button" onClick={onApprove}>
+                <CheckCircle2 size={14} />
+                Approve Advance
+              </Button>
+            )}
+          </div>
+        )}
 
         {(advance.reason || advance.notes || advance.rejectionReason) && (
           <div className="space-y-3 border-t border-[var(--color-border)] pt-5 text-xs">

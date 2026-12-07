@@ -1,13 +1,21 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  AlertCircle,
   CalendarDays,
-  Check,
   Clock3,
   ClockFading,
   FileText,
+  Loader2,
+  ShieldCheck,
   Users,
   X,
 } from "lucide-react";
+
+import { ROLES } from "../../data/roles";
+import { useAuth } from "../../hooks/useAuth";
+import { isSystemAdmin } from "../../lib/permissions";
+import { fetchCompanyApproversDirectory } from "../../services/approvingManagers";
+import type { CompanyApproverSummary } from "../../types/approvingManager";
 
 type LeaveOperation =
   | "calendar"
@@ -24,14 +32,6 @@ interface CalendarDay {
   label?: string;
 }
 
-interface LeaveApprover {
-  id: string;
-  employeeId: string;
-  name: string;
-  department: string;
-  active: boolean;
-}
-
 interface LeaveApplication {
   id: string;
   employeeId: string;
@@ -46,7 +46,6 @@ interface LeaveApplication {
 }
 
 const CALENDAR_STORAGE_KEY = "payroll_leave_calendar";
-const APPROVERS_STORAGE_KEY = "payroll_leave_approvers";
 const APPLICATIONS_STORAGE_KEY = "payroll_leave_applications";
 
 const employees = [
@@ -166,42 +165,6 @@ export function DashboardLeaveWorkspace() {
     }
   });
 
-  const [approvers, setApprovers] = useState<LeaveApprover[]>(() => {
-    try {
-      const saved = localStorage.getItem(APPROVERS_STORAGE_KEY);
-
-      if (saved) {
-        return JSON.parse(saved);
-      }
-
-      return [
-        {
-          id: "APR-001",
-          employeeId: "EMP-0001",
-          name: "John Mwangi",
-          department: "Finance",
-          active: true,
-        },
-        {
-          id: "APR-002",
-          employeeId: "EMP-0002",
-          name: "Sarah Johnson",
-          department: "Human Resources",
-          active: true,
-        },
-        {
-          id: "APR-003",
-          employeeId: "EMP-0003",
-          name: "Michael Smith",
-          department: "Information Technology",
-          active: false,
-        },
-      ];
-    } catch {
-      return [];
-    }
-  });
-
   const [applications, setApplications] = useState<
     LeaveApplication[]
   >(() => {
@@ -220,13 +183,6 @@ export function DashboardLeaveWorkspace() {
       JSON.stringify(calendar),
     );
   }, [calendar]);
-
-  useEffect(() => {
-    localStorage.setItem(
-      APPROVERS_STORAGE_KEY,
-      JSON.stringify(approvers),
-    );
-  }, [approvers]);
 
   useEffect(() => {
     localStorage.setItem(
@@ -301,12 +257,7 @@ export function DashboardLeaveWorkspace() {
 
       {openOperation === "approvers" && (
         <LeaveApproversModal
-          approvers={approvers}
           onClose={() => setOpenOperation(null)}
-          onSave={(updated) => {
-            setApprovers(updated);
-            setOpenOperation(null);
-          }}
         />
       )}
 
@@ -707,31 +658,46 @@ function CalendarStat({
 ========================================================= */
 
 interface LeaveApproversModalProps {
-  approvers: LeaveApprover[];
   onClose: () => void;
-  onSave: (approvers: LeaveApprover[]) => void;
 }
 
-function LeaveApproversModal({
-  approvers,
-  onClose,
-  onSave,
-}: LeaveApproversModalProps) {
-  const [localApprovers, setLocalApprovers] =
-    useState(approvers);
+function LeaveApproversModal({ onClose }: LeaveApproversModalProps) {
+  const { user } = useAuth();
+  const canAdmin = isSystemAdmin(user);
 
-  const toggleApprover = (id: string) => {
-    setLocalApprovers((current) =>
-      current.map((approver) =>
-        approver.id === id
-          ? {
-              ...approver,
-              active: !approver.active,
-            }
-          : approver,
-      ),
-    );
-  };
+  const [approvers, setApprovers] = useState<CompanyApproverSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function load() {
+      setLoading(true);
+      setError(null);
+      try {
+        const rows = await fetchCompanyApproversDirectory("leave");
+        if (!cancelled) {
+          setApprovers(rows.filter((row) => row.active));
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load leave approving managers.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    }
+
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   return (
     <LeaveModal
@@ -739,67 +705,86 @@ function LeaveApproversModal({
       icon={Users}
       onClose={onClose}
     >
-      <div className="space-y-3">
-        {localApprovers.map((approver) => (
-          <button
-            key={approver.id}
-            type="button"
-            onClick={() => toggleApprover(approver.id)}
-            className={`flex w-full items-center justify-between rounded-xl border p-4 text-left transition-colors ${
-              approver.active
-                ? "border-[var(--color-brand)]/40 bg-[var(--color-brand-soft)]"
-                : "border-[var(--color-border)] bg-[var(--color-surface-raised)]"
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-brand-soft)]">
-                <Users
-                  size={15}
-                  className="text-[var(--color-brand)]"
-                />
-              </div>
+      {loading && (
+        <div className="flex items-center justify-center py-14">
+          <Loader2
+            size={22}
+            className="animate-spin text-[var(--color-text-muted)]"
+          />
+        </div>
+      )}
 
-              <div>
-                <p className="text-xs font-semibold text-[var(--color-text)]">
-                  {approver.name}
-                </p>
+      {!loading && error && (
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 p-4 text-xs text-[var(--color-danger)]">
+          <AlertCircle size={15} className="shrink-0" />
+          {error}
+        </div>
+      )}
 
-                <p className="mt-0.5 text-[10px] text-[var(--color-text-muted)]">
-                  {approver.department}
-                </p>
-              </div>
+      {!loading && !error && (
+        <div className="space-y-3">
+          {approvers.length === 0 ? (
+            <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-6 text-center">
+              <ShieldCheck
+                size={24}
+                className="mx-auto mb-2 text-[var(--color-text-muted)]"
+              />
+              <p className="text-xs font-medium text-[var(--color-text)]">
+                No dedicated leave approvers assigned yet
+              </p>
+              <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
+                System Administrators can authorize leave approvers under System
+                Administration → Approving Managers.
+              </p>
             </div>
+          ) : (
+            approvers.map((approver) => (
+              <div
+                key={approver.id}
+                className="flex items-center justify-between rounded-xl border border-[var(--color-brand)]/30 bg-[var(--color-brand-soft)] p-4"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-brand)]/15">
+                    <ShieldCheck
+                      size={15}
+                      className="text-[var(--color-brand)]"
+                    />
+                  </div>
 
-            <div
-              className={`flex h-5 w-5 items-center justify-center rounded-md border ${
-                approver.active
-                  ? "border-[var(--color-brand)] bg-[var(--color-brand)]"
-                  : "border-[var(--color-border-strong)]"
-              }`}
-            >
-              {approver.active && (
-                <Check size={13} className="text-black" />
-              )}
-            </div>
-          </button>
-        ))}
-      </div>
+                  <div>
+                    <p className="text-xs font-semibold text-[var(--color-text)]">
+                      {approver.fullName}
+                    </p>
 
-      <div className="mt-6 flex justify-end gap-2 border-t border-[var(--color-border)] pt-5">
+                    <p className="mt-0.5 text-[10px] text-[var(--color-text-muted)]">
+                      {ROLES[approver.role]?.label ?? approver.role}
+                      {approver.notes ? ` · ${approver.notes}` : ""}
+                    </p>
+                  </div>
+                </div>
+
+                <span className="rounded-full bg-[var(--color-success)]/15 px-2.5 py-1 text-[10px] font-semibold text-[var(--color-success)]">
+                  Authorized
+                </span>
+              </div>
+            ))
+          )}
+
+          <p className="pt-2 text-[11px] text-[var(--color-text-muted)]">
+            {canAdmin
+              ? "To add or revoke leave approvers, open System Administration → Approving Managers on the dashboard."
+              : "Leave approving managers are configured by your System Administrator."}
+          </p>
+        </div>
+      )}
+
+      <div className="mt-6 flex justify-end border-t border-[var(--color-border)] pt-5">
         <button
           type="button"
           onClick={onClose}
           className="rounded-xl border border-[var(--color-border)] px-4 py-2 text-xs font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]"
         >
-          Cancel
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onSave(localApprovers)}
-          className="rounded-xl bg-[var(--color-brand)] px-4 py-2 text-xs font-semibold text-black hover:bg-[var(--color-brand-hover)]"
-        >
-          Save Approvers
+          Close
         </button>
       </div>
     </LeaveModal>

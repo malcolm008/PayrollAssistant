@@ -1,6 +1,7 @@
 import { supabase } from "../lib/supabase";
 import type { Company, User } from "../types/authTypes";
 import type { RoleId } from "../types/systemUser";
+import { fetchUserApprovalTasks } from "./approvingManagers";
 
 interface ProfileRow {
   id: string;
@@ -71,6 +72,8 @@ export async function fetchUserProfile(
 
   if (!company) return null;
 
+  const approvingTasks = await fetchUserApprovalTasks(data.id, data.company_id);
+
   return {
     user: {
       id: data.id,
@@ -79,6 +82,7 @@ export async function fetchUserProfile(
       email: data.email,
       role: data.role,
       status: data.status,
+      approvingTasks,
     },
     company,
   };

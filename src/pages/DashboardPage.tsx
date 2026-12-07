@@ -15,6 +15,7 @@ import {
   Landmark,
   Clock,
   UserRoundX,
+  ShieldCheck,
 } from "lucide-react";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -25,6 +26,7 @@ import { PensionReceiptsModal } from "../features/modals/PensionReceiptsModal";
 import { PayslipBroadcastModal } from "../features/modals/PayslipBroadcastModal";
 import { IncomeTaxParametersModal } from "../components/dashboard/incomeTaxParametersModal";
 import { SystemUsersModal } from "../components/dashboard/systemUsersModal";
+import { ApprovingManagersModal } from "../components/dashboard/approvingManagersModal";
 import { PayrollConfigPanel } from "../components/dashboard/payrollConfigPanel";
 import { PaymentVariablesModal } from "../components/dashboard/PaymentVariablesModal";
 import { CostCentersModal } from "../components/dashboard/costCenterModal";
@@ -138,6 +140,7 @@ export function DashboardPage() {
   const [showPayslipBroadcast, setShowPayslipBroadcast] = useState(false);
   const [showIncomeTax, setShowIncomeTax] = useState(false);
   const [showSystemUsers, setShowSystemUsers] = useState(false);
+  const [showApprovingManagers, setShowApprovingManagers] = useState(false);
   const [showPayrollConfig, setShowPayrollConfig] = useState(false);
   const [showPaymentVariable, setShowPaymentVariable] = useState(false)
   const [showCostCenters, setShowCostCenters] = useState(false);
@@ -259,7 +262,7 @@ export function DashboardPage() {
             {/* System Administration (System Administrator only) */}
             {canAdmin && (
               <section>
-                <SectionHeader title="System Administration" count={9}/>
+                <SectionHeader title="System Administration" count={10}/>
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     <OperationTile
                       title="Income Tax Parameters"
@@ -271,6 +274,12 @@ export function DashboardPage() {
                       title="System Users"
                       icon={Users}
                       onClick={() => setShowSystemUsers(true)}
+                      accent="blueGreen"
+                    />
+                    <OperationTile
+                      title="Approving Managers"
+                      icon={ShieldCheck}
+                      onClick={() => setShowApprovingManagers(true)}
                       accent="blueGreen"
                     />
                     <OperationTile
@@ -408,6 +417,12 @@ export function DashboardPage() {
               <SystemUsersModal
                 currentUserId={user?.id}
                 onClose={() => setShowSystemUsers(false)}
+              />
+            )}
+            {canAdmin && showApprovingManagers && (
+              <ApprovingManagersModal
+                currentUserId={user?.id}
+                onClose={() => setShowApprovingManagers(false)}
               />
             )}
           </aside>
