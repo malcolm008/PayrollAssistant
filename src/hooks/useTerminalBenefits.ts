@@ -1,80 +1,142 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-export interface TerminalBenefit {
-    id: string;
-    name: string;
-    description: string;
-    active: boolean;
-}
+import { useAuth } from "./useAuth";
+import {
+  createTerminalBenefitRow,
+  deleteTerminalBenefitRow,
+  fetchTerminalBenefits,
+  updateTerminalBenefitRow,
+  type TerminalBenefit,
+  type TerminalBenefitInput,
+} from "../services/terminalBenefits";
 
-export type TerminalBenefitInput = Omit<TerminalBenefit, "id">;
-
-const STORAGE_KEY = "payroll_terminal_benefits";
-
-function load(): TerminalBenefit[] {
-    try {
-        const saved = localStorage.getItem(STORAGE_KEY);
-        const parsed = saved ? JSON.parse(saved) : [];
-
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
-    }
-}
+export type { TerminalBenefit, TerminalBenefitInput };
 
 export function useTerminalBenefits() {
-    const [benefits, setBenefits] = useState<TerminalBenefit[]>(load);
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? null;
 
-    useEffect(() => {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(benefits));
-    }, [benefits]);
+  const [benefits, setBenefits] = useState<TerminalBenefit[]>([]);
+  const [loadedCompanyId, setLoadedCompanyId] = useState<string | null>(null);
+  const [error, setError] = useState("");
 
-    const clean = (input: TerminalBenefitInput, ignoreId?: string) : TerminalBenefitInput => {
-        const name = input.name.trim();
+  const loading = Boolean(companyId) && loadedCompanyId !== companyId;
 
-        if (!name) throw new Error("Enter a name.");
+  useEffect(() => {
+    if (!companyId) return;
 
-        const duplicate = benefits.some(
-            (benefit) => benefit.id !== ignoreId && benefit.name.toLowerCase() === name.toLowerCase(),
-        );
+    let cancelled = false;
 
-        if (duplicate) throw new Error(`"${name}" already exists.`);
+    async function load() {
+      try {
+        const rows = await fetchTerminalBenefits(companyId!);
+        if (!cancelled) {
+          setBenefits(rows);
+          setError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load terminal benefits.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadedCompanyId(companyId);
+      }
+    }
 
-        return {
-            name, 
-            description: input.description.trim(),
-            active: input.active,
-        };
+    load();
+    return () => {
+      cancelled = true;
     };
+  }, [companyId]);
 
-    const addBenefit = (input: TerminalBenefitInput) => {
-        const cleaned = clean(input);
+  const activeList = useMemo(
+    () => (companyId ? benefits : []),
+    [companyId, benefits],
+  );
 
-        setBenefits((current) => [
-            ...current,
-            { id: crypto.randomUUID(), ...cleaned },
-        ]);
-    };
+  const clean = useCallback(
+    (input: TerminalBenefitInput, ignoreId?: string): TerminalBenefitInput => {
+      const name = input.name.trim();
 
-    const updateBenefit = (id: string, input: TerminalBenefitInput) => {
-        const cleaned = clean(input, id);
+      if (!name) throw new Error("Enter a name.");
 
-        setBenefits((current) => current.map((benefit) => benefit.id === id ? { ...benefit, ...cleaned } : benefit ));
-    };
+      const duplicate = activeList.some(
+        (benefit) =>
+          benefit.id !== ignoreId &&
+          benefit.name.toLowerCase() === name.toLowerCase(),
+      );
 
-    const deleteBenefit =  (id: string) => {
-        setBenefits((current) => current.filter((benefit) => benefit.id !== id));
-    };
+      if (duplicate) throw new Error(`"${name}" already exists.`);
 
-    const toggleBenefitStatus = (id: string) => {
-        setBenefits((current) => current.map((benefit) => benefit.id === id ? { ...benefit, active: !benefit.active } : benefit));
-    };
+      return {
+        name,
+        description: input.description.trim(),
+        active: input.active,
+      };
+    },
+    [activeList],
+  );
 
-    return {
-        benefits,
-        addBenefit,
-        updateBenefit,
-        deleteBenefit,
-        toggleBenefitStatus,
-    };
+  const addBenefit = useCallback(
+    async (input: TerminalBenefitInput) => {
+      if (!companyId) throw new Error("No active company selected.");
+      const cleaned = clean(input);
+      const created = await createTerminalBenefitRow(companyId, cleaned);
+      setBenefits((current) => [...current, created]);
+    },
+    [companyId, clean],
+  );
+
+  const updateBenefit = useCallback(
+    async (id: string, input: TerminalBenefitInput) => {
+      if (!companyId) throw new Error("No active company selected.");
+      const cleaned = clean(input, id);
+      const updated = await updateTerminalBenefitRow(companyId, id, cleaned);
+      setBenefits((current) =>
+        current.map((benefit) => (benefit.id === id ? updated : benefit)),
+      );
+    },
+    [companyId, clean],
+  );
+
+  const deleteBenefit = useCallback(
+    async (id: string) => {
+      if (!companyId) throw new Error("No active company selected.");
+      await deleteTerminalBenefitRow(companyId, id);
+      setBenefits((current) =>
+        current.filter((benefit) => benefit.id !== id),
+      );
+    },
+    [companyId],
+  );
+
+  const toggleBenefitStatus = useCallback(
+    async (id: string) => {
+      if (!companyId) throw new Error("No active company selected.");
+      const target = activeList.find((benefit) => benefit.id === id);
+      if (!target) return;
+
+      const updated = await updateTerminalBenefitRow(companyId, id, {
+        active: !target.active,
+      });
+      setBenefits((current) =>
+        current.map((benefit) => (benefit.id === id ? updated : benefit)),
+      );
+    },
+    [companyId, activeList],
+  );
+
+  return {
+    benefits: activeList,
+    loading,
+    error,
+    addBenefit,
+    updateBenefit,
+    deleteBenefit,
+    toggleBenefitStatus,
+  };
 }
