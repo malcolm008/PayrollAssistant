@@ -2,27 +2,35 @@ import { supabase } from "../lib/supabase";
 
 export interface TerminalBenefit {
   id: string;
+  picklistItemId: string | null;
   name: string;
   description: string;
   active: boolean;
 }
 
-export type TerminalBenefitInput = Omit<TerminalBenefit, "id">;
+export type TerminalBenefitInput = {
+  picklistItemId?: string | null;
+  name: string;
+  description: string;
+  active: boolean;
+};
 
 interface TerminalBenefitRow {
   id: string;
+  picklist_item_id: string | null;
   name: string;
   description: string;
   active: boolean;
 }
 
-const COLUMNS = "id, name, description, active";
+const COLUMNS = "id, picklist_item_id, name, description, active";
 
 const mapRow = (row: TerminalBenefitRow): TerminalBenefit => ({
-  id:          row.id,
-  name:        row.name,
-  description: row.description ?? "",
-  active:      row.active,
+  id:             row.id,
+  picklistItemId: row.picklist_item_id ?? null,
+  name:           row.name,
+  description:    row.description ?? "",
+  active:         row.active,
 });
 
 function raiseError(
@@ -59,10 +67,11 @@ export async function createTerminalBenefitRow(
   const { data, error } = await supabase
     .from("terminal_benefits")
     .insert({
-      company_id:  companyId,
+      company_id:       companyId,
+      picklist_item_id: input.picklistItemId ?? null,
       name,
-      description: input.description.trim(),
-      active:      input.active,
+      description:      input.description.trim(),
+      active:           input.active,
     })
     .select(COLUMNS)
     .single();
@@ -80,6 +89,9 @@ export async function updateTerminalBenefitRow(
     updated_at: new Date().toISOString(),
   };
 
+  if (input.picklistItemId !== undefined) {
+    patch.picklist_item_id = input.picklistItemId;
+  }
   if (input.name !== undefined) {
     const name = input.name.trim();
     if (!name) throw new Error("Enter a name.");

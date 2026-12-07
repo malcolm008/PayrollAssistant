@@ -30,6 +30,7 @@ interface FormState {
   dateOfBirth: string;
 
   employmentType: string;
+  employmentDate: string;
   department: string;
   costCode: string;
   jobTitle: string;
@@ -61,6 +62,7 @@ function createEmptyForm(employeeNumber: string): FormState {
     dateOfBirth: "",
 
     employmentType: "Full Time",
+    employmentDate: "",
     department: "",
     costCode: "",
     jobTitle: "",
@@ -93,6 +95,7 @@ function employeeToForm(employee: Employee): FormState {
     dateOfBirth: employee.dateOfBirth,
 
     employmentType: employee.employmentType,
+    employmentDate: employee.employmentDate ?? "",
     department: employee.department,
     costCode: employee.costCode,
     jobTitle: employee.jobTitle,
@@ -182,6 +185,7 @@ export default function EmployeeFormModal({
       dateOfBirth: form.dateOfBirth,
 
       employmentType: form.employmentType,
+      employmentDate: form.employmentDate,
       department: form.department.trim(),
       costCode: form.costCode.trim(),
       jobTitle: form.jobTitle.trim(),
@@ -349,6 +353,16 @@ export default function EmployeeFormModal({
                     <option>Contract</option>
                     <option>Temporary</option>
                   </select>
+                </Field>
+
+                <Field label="Employment Date">
+                  <input
+                    type="date"
+                    value={form.employmentDate}
+                    onChange={(e) => update("employmentDate", e.target.value)}
+                    className={inputClass}
+                    disabled={saving}
+                  />
                 </Field>
 
                 <Field label="Department" required>

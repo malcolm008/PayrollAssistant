@@ -15,6 +15,7 @@ import { DashboardPage } from "../pages/DashboardPage";
 import { EmployeesPage } from "../pages/employees/EmployeesPage";
 import SettingsPage from "../pages/settings/SettingsPage";
 import { PayrollPage } from "../pages/payroll/PayrollPage";
+import { PayrollInputPage } from "../pages/payroll/PayrollInputPage";
 import { AttendancePage } from "../pages/attendance/AttendancePage";
 import { ReportsPage } from "../pages/reports/ReportsPage";
 import { AdvancesPage } from "../pages/advances/AdvancesPage";
@@ -184,6 +185,17 @@ export function AppRouter() {
           <ProtectedRoute>
             <AuthenticatedLayout>
               <PayrollPage />
+            </AuthenticatedLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/payroll/input"
+        element={
+          <ProtectedRoute>
+            <AuthenticatedLayout>
+              <PayrollInputPage />
             </AuthenticatedLayout>
           </ProtectedRoute>
         }

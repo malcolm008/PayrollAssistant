@@ -8,13 +8,19 @@ import {
 
 import { useAuth } from "../hooks/useAuth";
 import {
+  createPaymentPicklistItemRow,
   createPaymentVariableRow,
+  deletePaymentPicklistItemRow,
   deletePaymentVariableRow,
+  fetchPaymentPicklist,
   fetchPaymentVariables,
+  updatePaymentPicklistItemRow,
   updatePaymentVariableRow,
 } from "../services/payrollVariables";
 import type {
+  CreatePaymentPicklistInput,
   CreatePaymentVariableInput,
+  PaymentPicklistItem,
   PaymentVariable,
 } from "../types/paymentVariables";
 import { PaymentVariableContext } from "./PaymentVariableContext";
@@ -31,6 +37,7 @@ export function PaymentVariablesProvider({
   const { user } = useAuth();
   const companyId = user?.companyId ?? null;
 
+  const [picklist, setPicklist] = useState<PaymentPicklistItem[]>([]);
   const [paymentVariables, setPaymentVariables] = useState<PaymentVariable[]>(
     [],
   );
@@ -46,9 +53,14 @@ export function PaymentVariablesProvider({
 
     async function load() {
       try {
-        const rows = await fetchPaymentVariables(companyId!);
+        const [picklistRows, variableRows] = await Promise.all([
+          fetchPaymentPicklist(companyId!),
+          fetchPaymentVariables(companyId!),
+        ]);
+
         if (!cancelled) {
-          setPaymentVariables(rows);
+          setPicklist(picklistRows);
+          setPaymentVariables(variableRows);
           setError("");
         }
       } catch (err) {
@@ -70,10 +82,77 @@ export function PaymentVariablesProvider({
     };
   }, [companyId]);
 
-  const activeList = useMemo(
+  const activePicklist = useMemo(
+    () => (companyId ? picklist : []),
+    [companyId, picklist],
+  );
+
+  const activeVariables = useMemo(
     () => (companyId ? paymentVariables : []),
     [companyId, paymentVariables],
   );
+
+  const addPicklistItem = useCallback(
+    async (data: CreatePaymentPicklistInput): Promise<PaymentPicklistItem> => {
+      if (!companyId) throw new Error("No active company selected.");
+      const name = data.name.trim();
+      if (!name) throw new Error("Picklist item name is required.");
+
+      const duplicate = activePicklist.some(
+        (item) => item.name.toLowerCase() === name.toLowerCase(),
+      );
+      if (duplicate) {
+        throw new Error(`"${name}" is already in the picklist.`);
+      }
+
+      const created = await createPaymentPicklistItemRow(companyId, data);
+      setPicklist((current) =>
+        [...current, created].sort((a, b) => a.name.localeCompare(b.name)),
+      );
+      return created;
+    },
+    [companyId, activePicklist],
+  );
+
+  const updatePicklistItem = useCallback(
+    async (id: string, updates: Partial<CreatePaymentPicklistInput>) => {
+      if (updates.name !== undefined) {
+        const name = updates.name.trim();
+        if (!name) throw new Error("Picklist item name is required.");
+        const duplicate = activePicklist.some(
+          (item) =>
+            item.id !== id && item.name.toLowerCase() === name.toLowerCase(),
+        );
+        if (duplicate) {
+          throw new Error("Another picklist item already uses this name.");
+        }
+      }
+
+      const updated = await updatePaymentPicklistItemRow(id, updates);
+      setPicklist((current) =>
+        current
+          .map((item) => (item.id === id ? updated : item))
+          .sort((a, b) => a.name.localeCompare(b.name)),
+      );
+
+      if (updates.name !== undefined) {
+        setPaymentVariables((current) =>
+          current.map((pv) =>
+            pv.picklistItemId === id ? { ...pv, name: updated.name } : pv,
+          ),
+        );
+      }
+    },
+    [activePicklist],
+  );
+
+  const deletePicklistItem = useCallback(async (id: string) => {
+    await deletePaymentPicklistItemRow(id);
+    setPicklist((current) => current.filter((item) => item.id !== id));
+    setPaymentVariables((current) =>
+      reindex(current.filter((item) => item.picklistItemId !== id)),
+    );
+  }, []);
 
   const addPaymentVariable = useCallback(
     async (data: CreatePaymentVariableInput) => {
@@ -84,40 +163,51 @@ export function PaymentVariablesProvider({
         throw new Error("Payment variable name is required.");
       }
 
-      const duplicate = activeList.some(
-        (item) => item.name.toLowerCase() === normalizedName.toLowerCase(),
+      const duplicate = activeVariables.some(
+        (item) =>
+          (data.picklistItemId && item.picklistItemId === data.picklistItemId) ||
+          item.name.toLowerCase() === normalizedName.toLowerCase(),
       );
       if (duplicate) {
-        throw new Error("This payment variable already exists.");
+        throw new Error(
+          `"${normalizedName}" is already assigned to a payment category.`,
+        );
       }
 
       const created = await createPaymentVariableRow(
         companyId,
         data,
-        activeList.length + 1,
+        activeVariables.length + 1,
       );
       setPaymentVariables((current) => reindex([...current, created]));
     },
-    [companyId, activeList],
+    [companyId, activeVariables],
   );
 
   const updatePaymentVariable = useCallback(
-    async (id: string, updates: CreatePaymentVariableInput) => {
-      const normalizedName = updates.name.trim();
-      if (!normalizedName) {
-        throw new Error("Payment variable name is required.");
+    async (
+      id: string,
+      updates: Partial<CreatePaymentVariableInput> & { active?: boolean },
+    ) => {
+      if (updates.name !== undefined) {
+        const normalizedName = updates.name.trim();
+        if (!normalizedName) {
+          throw new Error("Payment variable name is required.");
+        }
+
+        const duplicate = activeVariables.some(
+          (item) =>
+            item.id !== id &&
+            ((updates.picklistItemId &&
+              item.picklistItemId === updates.picklistItemId) ||
+              item.name.toLowerCase() === normalizedName.toLowerCase()),
+        );
+        if (duplicate) {
+          throw new Error("Another payment variable uses this picklist item.");
+        }
       }
 
-      const duplicate = activeList.some(
-        (item) =>
-          item.id !== id &&
-          item.name.toLowerCase() === normalizedName.toLowerCase(),
-      );
-      if (duplicate) {
-        throw new Error("Another payment variable has this name.");
-      }
-
-      const target = activeList.find((item) => item.id === id);
+      const target = activeVariables.find((item) => item.id === id);
       const updated = await updatePaymentVariableRow(
         id,
         updates,
@@ -127,7 +217,7 @@ export function PaymentVariablesProvider({
         reindex(current.map((item) => (item.id === id ? updated : item))),
       );
     },
-    [activeList],
+    [activeVariables],
   );
 
   const deletePaymentVariable = useCallback(async (id: string) => {
@@ -139,17 +229,25 @@ export function PaymentVariablesProvider({
 
   const value = useMemo(
     () => ({
-      paymentVariables: activeList,
+      picklist: activePicklist,
+      paymentVariables: activeVariables,
       loading,
       error,
+      addPicklistItem,
+      updatePicklistItem,
+      deletePicklistItem,
       addPaymentVariable,
       updatePaymentVariable,
       deletePaymentVariable,
     }),
     [
-      activeList,
+      activePicklist,
+      activeVariables,
       loading,
       error,
+      addPicklistItem,
+      updatePicklistItem,
+      deletePicklistItem,
       addPaymentVariable,
       updatePaymentVariable,
       deletePaymentVariable,

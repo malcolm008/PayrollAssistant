@@ -73,6 +73,7 @@ export function useTerminalBenefits() {
       if (duplicate) throw new Error(`"${name}" already exists.`);
 
       return {
+        picklistItemId: input.picklistItemId ?? null,
         name,
         description: input.description.trim(),
         active: input.active,

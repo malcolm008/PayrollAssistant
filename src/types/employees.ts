@@ -18,6 +18,7 @@ export interface Employee {
   dateOfBirth: string;
 
   employmentType: EmploymentType;
+  employmentDate?: string;
   department: string;
   costCode: string;
   jobTitle: string;

@@ -622,6 +622,7 @@ function EmployeeDetail({ employee, onEdit, onRemove }: EmployeeDetailProps) {
         <Facts
           items={[
             ["Employment type", employee.employmentType || "—"],
+            ["Employment date", employee.employmentDate || "—"],
             ["Department", employee.department || "—"],
             ["Job title", employee.jobTitle || "—"],
             ["Cost code", employee.costCode || "—"],

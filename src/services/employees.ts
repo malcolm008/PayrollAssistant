@@ -14,6 +14,7 @@ interface EmployeeRow {
   gender: Gender;
   date_of_birth: string | null;
   employment_type: string;
+  employment_date: string | null;
   department: string;
   cost_code: string;
   job_title: string;
@@ -42,6 +43,7 @@ const COLUMNS = [
   "gender",
   "date_of_birth",
   "employment_type",
+  "employment_date",
   "department",
   "cost_code",
   "job_title",
@@ -71,6 +73,7 @@ function mapRow(row: EmployeeRow): Employee {
     gender:                row.gender,
     dateOfBirth:           row.date_of_birth ?? "",
     employmentType:        row.employment_type ?? "Full Time",
+    employmentDate:        row.employment_date ?? "",
     department:            row.department ?? "",
     costCode:              row.cost_code ?? "",
     jobTitle:              row.job_title ?? "",
@@ -100,6 +103,7 @@ function toPayload(employee: Omit<Employee, "id">) {
     gender:                   employee.gender,
     date_of_birth:            employee.dateOfBirth.trim() || null,
     employment_type:          employee.employmentType.trim() || "Full Time",
+    employment_date:          employee.employmentDate?.trim() || null,
     department:               employee.department.trim(),
     cost_code:                employee.costCode.trim(),
     job_title:                employee.jobTitle.trim(),
