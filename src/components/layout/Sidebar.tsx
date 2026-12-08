@@ -51,15 +51,15 @@ const navigation = [
     path: "/payroll",
     icon: CircleDollarSign,
     children: [
+        {
+        label: "Payroll Input",
+        path: "/payroll/input",
+        icon: ClipboardList,
+      },
       {
         label: "Payroll Registration",
         path: "/payroll/registration",
         icon: UserPlus,
-      },
-      {
-        label: "Payroll Input",
-        path: "/payroll/input",
-        icon: ClipboardList,
       },
       {
         label: "Payroll Register",

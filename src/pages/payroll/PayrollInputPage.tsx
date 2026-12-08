@@ -1685,15 +1685,17 @@ function MetaItem({ label, value }: { label: string; value: string }) {
 function Panel({
   icon: Icon,
   title,
+  subtitle,
   children,
 }: {
   icon: React.ElementType;
   title: string;
+  subtitle?: string;
   children: React.ReactNode;
 }) {
   return (
     <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5">
-      <div className="mb-4 flex items-center gap-3">
+      <div className="mb-4 flex items-start gap-3">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
           <Icon size={17} />
         </div>
@@ -1701,6 +1703,11 @@ function Panel({
           <h3 className="text-sm font-semibold text-[var(--color-text)]">
             {title}
           </h3>
+          {subtitle && (
+            <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+              {subtitle}
+            </p>
+          )}
         </div>
       </div>
 
