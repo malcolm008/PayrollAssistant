@@ -974,7 +974,6 @@ function PayrollInputEditor({
               <Panel
                 icon={Wallet}
                 title="Permanent Payment Variables"
-                subtitle="Fields loaded dynamically from System Administration → Payment Variables (Permanent)."
               >
                 {permanentVars.length === 0 ? (
                   <EmptyHint message="No active Permanent payment variables configured yet." />
