@@ -26,6 +26,8 @@ export {
   type TimeSettings,
 };
 
+const TIME_SETTINGS_UPDATED_EVENT = "payroll:time-settings-updated";
+
 export function useTimeSettings() {
   const { user } = useAuth();
   const companyId = user?.companyId ?? null;
@@ -36,6 +38,15 @@ export function useTimeSettings() {
   const [error, setError] = useState("");
 
   const loading = Boolean(companyId) && loadedCompanyId !== companyId;
+
+  const refresh = useCallback(async (): Promise<TimeSettings> => {
+    if (!companyId) return DEFAULT_TIME_SETTINGS;
+    const fetched = await fetchTimeSettings(companyId);
+    setSettings(fetched);
+    setLoadedCompanyId(companyId);
+    setError("");
+    return fetched;
+  }, [companyId]);
 
   useEffect(() => {
     if (!companyId) return;
@@ -63,8 +74,22 @@ export function useTimeSettings() {
     }
 
     load();
+
+    const handleUpdated = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ companyId: string; settings: TimeSettings }>
+      ).detail;
+      if (detail?.companyId === companyId && detail.settings) {
+        setSettings(detail.settings);
+        setLoadedCompanyId(companyId);
+        setError("");
+      }
+    };
+
+    window.addEventListener(TIME_SETTINGS_UPDATED_EVENT, handleUpdated);
     return () => {
       cancelled = true;
+      window.removeEventListener(TIME_SETTINGS_UPDATED_EVENT, handleUpdated);
     };
   }, [companyId]);
 
@@ -73,6 +98,11 @@ export function useTimeSettings() {
       if (!companyId) throw new Error("No active company selected.");
       const saved = await upsertTimeSettings(companyId, next);
       setSettings(saved);
+      window.dispatchEvent(
+        new CustomEvent(TIME_SETTINGS_UPDATED_EVENT, {
+          detail: { companyId, settings: saved },
+        }),
+      );
 
       // Keep any currently active Open payroll period aligned with the new Time Settings.
       const active = periodContext?.activePeriod;
@@ -109,6 +139,7 @@ export function useTimeSettings() {
     settings: companyId ? settings : DEFAULT_TIME_SETTINGS,
     loading,
     error,
+    refresh,
     saveSettings,
   };
 }

@@ -40,13 +40,16 @@ import type {
   LeaveApplicationStatus,
   LeaveType,
 } from "../../types/leave";
+import type { Holiday } from "../../services/timeSettings";
 
-type LeaveOperation =
-  | "calendar"
-  | "approvers"
-  | "application"
-  | "outstanding"
-  | null;
+type LeaveOperation = "calendar" | "approvers" | "application" | "outstanding" | null;
+
+const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5];
+
+/* =========================================================
+   DATE HELPERS
+========================================================= */
 
 function getInitialMonth(): string {
   const now = new Date();
@@ -60,49 +63,66 @@ function toLocalIso(date: Date): string {
   return `${y}-${m}-${d}`;
 }
 
+function getWorkingDaysSet(timeSettings?: TimeSettings): Set<number> {
+  const source = Array.isArray(timeSettings?.workingDays)
+    ? timeSettings.workingDays
+    : DEFAULT_WORKING_DAYS;
+  return new Set(source.map(Number));
+}
+
+function getHolidays(timeSettings?: TimeSettings): Holiday[] {
+  return Array.isArray(timeSettings?.holidays) ? timeSettings.holidays : [];
+}
+
+function getMatchedHolidayLabel(
+  dateString: string,
+  holidays: Holiday[],
+): string | null {
+  const mmdd = dateString.slice(5);
+  const matched = holidays.filter((holiday) => {
+    if (!holiday) return false;
+    const holidayDate = String(holiday.date ?? "").trim().slice(0, 10);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(holidayDate)) return false;
+    if (holidayDate === dateString) return true;
+    return Boolean(holiday.repeatsYearly) && holidayDate.slice(5) === mmdd;
+  });
+
+  if (matched.length === 0) return null;
+
+  const labels = matched
+    .map((holiday) => holiday.name?.trim())
+    .filter((name): name is string => Boolean(name));
+
+  return labels.length > 0 ? labels.join(" / ") : "Public Holiday";
+}
+
 function createDefaultCalendar(
   month: string,
   timeSettings?: TimeSettings,
 ): CalendarDay[] {
+  if (!/^\d{4}-\d{2}$/.test(month)) return [];
   const [year, monthNum] = month.split("-").map(Number);
-  if (!year || !monthNum) return [];
+  if (!year || !monthNum || monthNum < 1 || monthNum > 12) return [];
 
   const totalDays = new Date(year, monthNum, 0).getDate();
-  const workingDaysSet = new Set(
-    timeSettings?.workingDays ?? [1, 2, 3, 4, 5],
-  );
-  const holidays = timeSettings?.holidays ?? [];
+  const workingDaysSet = getWorkingDaysSet(timeSettings);
+  const holidays = getHolidays(timeSettings);
+  const mm = String(monthNum).padStart(2, "0");
 
   const result: CalendarDay[] = [];
 
   for (let day = 1; day <= totalDays; day++) {
     const d = new Date(year, monthNum - 1, day);
-    const weekday = d.getDay();
-    const mm = String(monthNum).padStart(2, "0");
     const dd = String(day).padStart(2, "0");
     const date = `${year}-${mm}-${dd}`;
-    const mmdd = `${mm}-${dd}`;
+    const holidayLabel = getMatchedHolidayLabel(date, holidays);
 
-    const matchedHoliday = holidays.find(
-      (h) => h.date === date || (h.repeatsYearly && h.date.slice(5) === mmdd),
-    );
-
-    if (matchedHoliday) {
-      result.push({
-        date,
-        status: "holiday",
-        label: matchedHoliday.name,
-      });
-    } else if (workingDaysSet.has(weekday)) {
-      result.push({
-        date,
-        status: "working",
-      });
+    if (holidayLabel) {
+      result.push({ date, status: "holiday", label: holidayLabel });
+    } else if (workingDaysSet.has(d.getDay())) {
+      result.push({ date, status: "working" });
     } else {
-      result.push({
-        date,
-        status: "resting",
-      });
+      result.push({ date, status: "resting" });
     }
   }
 
@@ -115,7 +135,12 @@ function calculateWorkingDays(
   calendar: Record<string, CalendarDay[]>,
   timeSettings?: TimeSettings,
 ): number {
-  if (!fromDate || !toDate) return 0;
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(fromDate) ||
+    !/^\d{4}-\d{2}-\d{2}$/.test(toDate)
+  ) {
+    return 0;
+  }
 
   const start = new Date(`${fromDate}T00:00:00`);
   const end = new Date(`${toDate}T00:00:00`);
@@ -124,10 +149,8 @@ function calculateWorkingDays(
     return 0;
   }
 
-  const workingDaysSet = new Set(
-    timeSettings?.workingDays ?? [1, 2, 3, 4, 5],
-  );
-  const holidays = timeSettings?.holidays ?? [];
+  const workingDaysSet = getWorkingDaysSet(timeSettings);
+  const holidays = getHolidays(timeSettings);
 
   let count = 0;
   const cursor = new Date(start);
@@ -135,24 +158,13 @@ function calculateWorkingDays(
   while (cursor <= end) {
     const dateString = toLocalIso(cursor);
     const month = dateString.slice(0, 7);
-    const configuredDay = calendar[month]?.find(
-      (day) => day.date === dateString,
-    );
+    const configuredDay = calendar[month]?.find((day) => day.date === dateString);
 
     if (configuredDay) {
-      if (configuredDay.status === "working") {
-        count++;
-      }
+      if (configuredDay.status === "working") count++;
     } else {
-      const mmdd = dateString.slice(5);
-      const isHoliday = holidays.some(
-        (h) =>
-          h.date === dateString ||
-          (h.repeatsYearly && h.date.slice(5) === mmdd),
-      );
-      if (!isHoliday && workingDaysSet.has(cursor.getDay())) {
-        count++;
-      }
+      const holidayLabel = getMatchedHolidayLabel(dateString, holidays);
+      if (!holidayLabel && workingDaysSet.has(cursor.getDay())) count++;
     }
 
     cursor.setDate(cursor.getDate() + 1);
@@ -161,18 +173,23 @@ function calculateWorkingDays(
   return count;
 }
 
-export function DashboardLeaveWorkspace() {
+/* =========================================================
+   MAIN COMPONENT
+========================================================= */
+
+export default function LeaveOperations({ companyId }: { companyId: string | null }) {
   const { user } = useAuth();
-  const companyId = user?.companyId ?? "";
   const { employees } = useEmployees();
   const { leaveTypes } = useLeaveTypes();
-  const { settings: timeSettings } = useTimeSettings();
+  const {
+    settings: timeSettings,
+    loading: timeSettingsLoading,
+    refresh: refreshTimeSettings,
+  } = useTimeSettings();
 
   const [openOperation, setOpenOperation] = useState<LeaveOperation>(null);
   const [calendar, setCalendar] = useState<Record<string, CalendarDay[]>>({});
-  const [applications, setApplications] = useState<LeaveApplicationRecord[]>(
-    [],
-  );
+  const [applications, setApplications] = useState<LeaveApplicationRecord[]>([]);
   const [loadedCompanyId, setLoadedCompanyId] = useState<string | null>(null);
   const [loadError, setLoadError] = useState("");
 
@@ -185,7 +202,7 @@ export function DashboardLeaveWorkspace() {
 
     async function load() {
       try {
-        const data = await fetchLeaveWorkspaceData(companyId);
+        const data = await fetchLeaveWorkspaceData(companyId as string);
         if (!cancelled) {
           setCalendar(data.calendar);
           setApplications(data.applications);
@@ -194,15 +211,11 @@ export function DashboardLeaveWorkspace() {
       } catch (err) {
         if (!cancelled) {
           setLoadError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load leave workspace data.",
+            err instanceof Error ? err.message : "Failed to load leave workspace data.",
           );
         }
       } finally {
-        if (!cancelled) {
-          setLoadedCompanyId(companyId);
-        }
+        if (!cancelled) setLoadedCompanyId(companyId);
       }
     }
 
@@ -212,18 +225,14 @@ export function DashboardLeaveWorkspace() {
     };
   }, [companyId]);
 
-  const canManageLeave =
-    isSystemAdmin(user) || hasModuleAccess(user, "leave", 2);
+  const canManageLeave = isSystemAdmin(user) || hasModuleAccess(user, "leave", 2);
   const canApproveLeave = canApproveTask(user, "leave");
 
   const activeEmployees = useMemo(
     () =>
       employees
         .filter((e) => e.status === "Active")
-        .sort(
-          (a, b) =>
-            a.surname.localeCompare(b.surname) || a.name.localeCompare(b.name),
-        ),
+        .sort((a, b) => a.surname.localeCompare(b.surname) || a.name.localeCompare(b.name)),
     [employees],
   );
 
@@ -238,16 +247,9 @@ export function DashboardLeaveWorkspace() {
   );
 
   const handleSaveCalendar = async (month: string, days: CalendarDay[]) => {
-    const saved = await saveLeaveCalendarMonth(
-      companyId,
-      month,
-      days,
-      user?.id,
-    );
-    setCalendar((current) => ({
-      ...current,
-      [month]: saved,
-    }));
+    if (!companyId) throw new Error("No active company selected.");
+    const saved = await saveLeaveCalendarMonth(companyId, month, days, user?.id);
+    setCalendar((current) => ({ ...current, [month]: saved }));
   };
 
   const handleCreateApplication = async (input: {
@@ -260,6 +262,7 @@ export function DashboardLeaveWorkspace() {
     days: number;
     reason: string;
   }) => {
+    if (!companyId) throw new Error("No active company selected.");
     const created = await createLeaveApplicationRow(companyId, input);
     setApplications((current) => [created, ...current]);
   };
@@ -269,44 +272,48 @@ export function DashboardLeaveWorkspace() {
     status: "Approved" | "Rejected" | "Cancelled",
     rejectionReason?: string,
   ) => {
-    const updated = await updateLeaveApplicationStatusRow(
-      companyId,
-      id,
-      status,
-      {
-        reviewedByName: user?.name,
-        rejectionReason,
-      },
-    );
+    if (!companyId) throw new Error("No active company selected.");
+    const updated = await updateLeaveApplicationStatusRow(companyId, id, status, {
+      reviewedByName: user?.name,
+      rejectionReason,
+    });
     setApplications((current) =>
       current.map((app) => (app.id === id ? updated : app)),
     );
   };
 
+  const operations: {
+    key: Exclude<LeaveOperation, null>;
+    title: string;
+    icon: React.ElementType;
+  }[] = [
+    { key: "calendar", title: "Edit Calendar", icon: CalendarDays },
+    { key: "approvers", title: "Approving Managers", icon: Users },
+    { key: "application", title: "Apply for Leave", icon: FileText },
+    { key: "outstanding", title: "Outstanding Leave", icon: ClockFading },
+  ];
+
   return (
     <>
       <section className="mt-10">
         <div className="mb-4 flex items-center justify-between">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-sm font-semibold text-[var(--color-text)]">
-                Leave Operations
-              </h2>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-[var(--color-text)]">
+              Leave Operations
+            </h2>
 
-              <span className="rounded-full bg-[var(--color-brand-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-brand)]">
-                4
+            <span className="rounded-full bg-[var(--color-brand-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-brand)]">
+              {operations.length}
+            </span>
+
+            {pendingCount > 0 && (
+              <span
+                className="rounded-full px-2 py-0.5 text-[10px] font-semibold text-[var(--color-warning)]"
+                style={{ backgroundColor: "color-mix(in srgb, var(--color-warning) 15%, transparent)" }}
+              >
+                {pendingCount} pending
               </span>
-
-              {pendingCount > 0 && (
-                <span className="rounded-full bg-[var(--color-warning)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-warning)]">
-                  {pendingCount} pending
-                </span>
-              )}
-            </div>
-
-            <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-              Calendar setup, leave approvers, applications, and leave balances
-            </p>
+            )}
           </div>
         </div>
 
@@ -318,33 +325,14 @@ export function DashboardLeaveWorkspace() {
         )}
 
         <div className="grid grid-cols-2 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <LeaveOperationButton
-            title="Edit Calendar"
-            description="Configure working days, rest days, and public holidays"
-            icon={CalendarDays}
-            onClick={() => setOpenOperation("calendar")}
-          />
-
-          <LeaveOperationButton
-            title="Approving Managers"
-            description="View authorized leave approvers"
-            icon={Users}
-            onClick={() => setOpenOperation("approvers")}
-          />
-
-          <LeaveOperationButton
-            title="Apply for Leave"
-            description="Submit employee leave requests"
-            icon={FileText}
-            onClick={() => setOpenOperation("application")}
-          />
-
-          <LeaveOperationButton
-            title="Outstanding Leave"
-            description="View balances and review pending leave"
-            icon={ClockFading}
-            onClick={() => setOpenOperation("outstanding")}
-          />
+          {operations.map((op) => (
+            <LeaveOperationButton
+              key={op.key}
+              title={op.title}
+              icon={op.icon}
+              onClick={() => setOpenOperation(op.key)}
+            />
+          ))}
         </div>
       </section>
 
@@ -353,7 +341,8 @@ export function DashboardLeaveWorkspace() {
           calendar={calendar}
           timeSettings={timeSettings}
           canEdit={canManageLeave}
-          loading={loading}
+          loading={loading || timeSettingsLoading}
+          onRefreshTimeSettings={refreshTimeSettings}
           onClose={() => setOpenOperation(null)}
           onSave={async (month, days) => {
             await handleSaveCalendar(month, days);
@@ -385,6 +374,7 @@ export function DashboardLeaveWorkspace() {
       {openOperation === "outstanding" && (
         <OutstandingLeaveModal
           employees={activeEmployees}
+          allEmployees={employees}
           applications={applications}
           canApprove={canApproveLeave}
           canManage={canManageLeave}
@@ -403,17 +393,11 @@ export function DashboardLeaveWorkspace() {
 
 interface LeaveOperationButtonProps {
   title: string;
-  description: string;
   icon: React.ElementType;
   onClick: () => void;
 }
 
-function LeaveOperationButton({
-  title,
-  description,
-  icon: Icon,
-  onClick,
-}: LeaveOperationButtonProps) {
+function LeaveOperationButton({ title, icon: Icon, onClick }: LeaveOperationButtonProps) {
   return (
     <button
       type="button"
@@ -425,15 +409,7 @@ function LeaveOperationButton({
       </div>
 
       <div className="mt-3">
-        <h3 className="text-sm font-semibold text-[var(--color-text)]">
-          {title}
-        </h3>
-
-        {description && (
-          <p className="mt-1 text-[11px] leading-5 text-[var(--color-text-muted)]">
-            {description}
-          </p>
-        )}
+        <h3 className="text-sm font-semibold text-[var(--color-text)]">{title}</h3>
       </div>
     </button>
   );
@@ -451,13 +427,7 @@ interface LeaveModalProps {
   wide?: boolean;
 }
 
-function LeaveModal({
-  title,
-  icon: Icon,
-  children,
-  onClose,
-  wide = false,
-}: LeaveModalProps) {
+function LeaveModal({ title, icon: Icon, children, onClose, wide = false }: LeaveModalProps) {
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
       <div
@@ -470,24 +440,20 @@ function LeaveModal({
             <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-brand-soft)]">
               <Icon size={16} className="text-[var(--color-brand)]" />
             </div>
-
-            <h2 className="text-sm font-semibold text-[var(--color-text)]">
-              {title}
-            </h2>
+            <h2 className="text-sm font-semibold text-[var(--color-text)]">{title}</h2>
           </div>
 
           <button
             type="button"
             onClick={onClose}
+            aria-label={`Close ${title}`}
             className="rounded-lg p-1.5 text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
           >
             <X size={17} />
           </button>
         </div>
 
-        <div className="max-h-[calc(90vh-90px)] overflow-y-auto p-5">
-          {children}
-        </div>
+        <div className="max-h-[calc(90vh-90px)] overflow-y-auto p-5">{children}</div>
       </div>
     </div>
   );
@@ -502,6 +468,7 @@ interface LeaveCalendarModalProps {
   timeSettings: TimeSettings;
   canEdit: boolean;
   loading: boolean;
+  onRefreshTimeSettings: () => Promise<TimeSettings>;
   onClose: () => void;
   onSave: (month: string, days: CalendarDay[]) => Promise<void>;
 }
@@ -511,13 +478,14 @@ function LeaveCalendarModal({
   timeSettings,
   canEdit,
   loading,
+  onRefreshTimeSettings,
   onClose,
   onSave,
 }: LeaveCalendarModalProps) {
-  const initialMonth = getInitialMonth();
-
-  const [month, setMonth] = useState(initialMonth);
+  const [month, setMonth] = useState(getInitialMonth);
   const [editedDays, setEditedDays] = useState<CalendarDay[] | null>(null);
+  const [seeding, setSeeding] = useState(false);
+  const [seedNotice, setSeedNotice] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
@@ -529,29 +497,68 @@ function LeaveCalendarModal({
   }, [editedDays, calendar, month, timeSettings]);
 
   const handleMonthChange = (nextMonth: string) => {
-    if (!nextMonth) return;
+    if (!/^\d{4}-\d{2}$/.test(nextMonth)) return;
     setMonth(nextMonth);
     setEditedDays(null);
+    setSeedNotice("");
     setError("");
   };
 
-  const resetToDefaults = () => {
-    setEditedDays(createDefaultCalendar(month, timeSettings));
+  const resetToDefaults = async () => {
+    if (!canEdit || seeding) return;
+    setSeeding(true);
     setError("");
+    setSeedNotice("");
+
+    try {
+      const latestSettings = await onRefreshTimeSettings();
+      const seededDays = createDefaultCalendar(month, latestSettings);
+      setEditedDays(seededDays);
+
+      const wCount = seededDays.filter((d) => d.status === "working").length;
+      const rCount = seededDays.filter((d) => d.status === "resting").length;
+      const hCount = seededDays.filter((d) => d.status === "holiday").length;
+      setSeedNotice(
+        `Seeded ${month} from Time Settings (${wCount} working, ${rCount} resting, ${hCount} public holiday${hCount === 1 ? "" : "s"}). Click Save Calendar to store this month.`,
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to load Time Settings.",
+      );
+    } finally {
+      setSeeding(false);
+    }
   };
 
   const workingDays = days.filter((day) => day.status === "working").length;
   const restingDays = days.filter((day) => day.status === "resting").length;
   const holidays = days.filter((day) => day.status === "holiday").length;
 
-  const [yearNum, monthNum] = month.split("-").map(Number);
-  const leadingBlanks = (new Date(yearNum, monthNum - 1, 1).getDay() + 6) % 7;
+  const rawWeekStart = Number(timeSettings?.weekStartsOn);
+  const weekStart =
+    Number.isInteger(rawWeekStart) && rawWeekStart >= 0 && rawWeekStart <= 6
+      ? rawWeekStart
+      : 1;
+  const weekdayHeaders = Array.from(
+    { length: 7 },
+    (_, i) => DAY_LABELS[(weekStart + i) % 7],
+  );
 
-  const updateDay = (
-    date: string,
-    status: CalendarDayStatus,
-    label?: string,
-  ) => {
+  const [yearNum, monthNum] = month.split("-").map(Number);
+  const firstDayOfWeek =
+    yearNum && monthNum ? new Date(yearNum, monthNum - 1, 1).getDay() : 0;
+  const leadingBlanks = (firstDayOfWeek - weekStart + 7) % 7;
+
+  const safeWorkingDays = Array.isArray(timeSettings?.workingDays)
+    ? timeSettings.workingDays
+    : DEFAULT_WORKING_DAYS;
+  const configuredHolidayCount = getHolidays(timeSettings).length;
+  const workingDayLabels = weekdayHeaders.filter((_, offset) =>
+    safeWorkingDays.includes((weekStart + offset) % 7),
+  );
+
+  const updateDay = (date: string, status: CalendarDayStatus, label?: string) => {
+    setSeedNotice("");
     setEditedDays((current) => {
       const base =
         current ??
@@ -578,40 +585,30 @@ function LeaveCalendarModal({
     try {
       await onSave(month, days);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to save leave calendar.",
-      );
+      setError(err instanceof Error ? err.message : "Failed to save leave calendar.");
     } finally {
       setSaving(false);
     }
   };
 
   return (
-    <LeaveModal
-      title="Edit Leave Calendar"
-      icon={CalendarDays}
-      onClose={onClose}
-      wide
-    >
+    <LeaveModal title="Edit Leave Calendar" icon={CalendarDays} onClose={onClose} wide>
       {loading ? (
         <div className="flex items-center justify-center py-16">
-          <Loader2
-            size={22}
-            className="animate-spin text-[var(--color-text-muted)]"
-          />
+          <Loader2 size={22} className="animate-spin text-[var(--color-text-muted)]" />
         </div>
       ) : (
         <>
-          <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
             <div className="flex flex-wrap items-end gap-3">
               <div>
                 <label className="mb-2 block text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
                   Calendar Month
                 </label>
-
                 <input
                   type="month"
                   value={month}
+                  disabled={saving || seeding}
                   onChange={(event) => handleMonthChange(event.target.value)}
                   className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-3 py-2 text-sm text-[var(--color-text)] outline-none transition-colors focus:border-[var(--color-brand)]"
                 />
@@ -620,9 +617,11 @@ function LeaveCalendarModal({
               {canEdit && (
                 <button
                   type="button"
+                  disabled={seeding || saving}
                   onClick={resetToDefaults}
-                  className="rounded-xl border border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]"
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-[var(--color-border)] px-3 py-2 text-xs text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
                 >
+                  {seeding && <Loader2 size={13} className="animate-spin" />}
                   Seed from Time Settings
                 </button>
               )}
@@ -635,8 +634,29 @@ function LeaveCalendarModal({
             </div>
           </div>
 
+          <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-3.5 py-2 text-[11px] text-[var(--color-text-muted)]">
+            <span>
+              Working week:{" "}
+              <strong className="font-medium text-[var(--color-text-secondary)]">
+                {workingDayLabels.length > 0 ? workingDayLabels.join(", ") : "None"}
+              </strong>
+            </span>
+            <span>
+              Time Settings holidays:{" "}
+              <strong className="font-medium text-[var(--color-text-secondary)]">
+                {configuredHolidayCount}
+              </strong>
+            </span>
+            <span>
+              Week starts:{" "}
+              <strong className="font-medium text-[var(--color-text-secondary)]">
+                {DAY_LABELS[weekStart]}
+              </strong>
+            </span>
+          </div>
+
           <div className="grid grid-cols-7 gap-2">
-            {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => (
+            {weekdayHeaders.map((day) => (
               <div
                 key={day}
                 className="py-1 text-center text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]"
@@ -653,11 +673,17 @@ function LeaveCalendarModal({
               <CalendarDayEditor
                 key={day.date}
                 day={day}
-                disabled={!canEdit || saving}
+                disabled={!canEdit || saving || seeding}
                 onChange={updateDay}
               />
             ))}
           </div>
+
+          {seedNotice && (
+            <div className="mt-4 rounded-xl border border-[var(--color-brand)]/30 bg-[var(--color-brand-soft)] px-4 py-3 text-xs text-[var(--color-text)]">
+              {seedNotice}
+            </div>
+          )}
 
           {error && (
             <div className="mt-4 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-4 py-3 text-xs text-[var(--color-danger)]">
@@ -667,9 +693,11 @@ function LeaveCalendarModal({
 
           <div className="mt-6 flex items-center justify-between gap-2 border-t border-[var(--color-border)] pt-5">
             <span className="text-[11px] text-[var(--color-text-muted)]">
-              {calendar[month]
-                ? "Custom calendar saved for this month."
-                : "Using defaults from company Time Settings."}
+              {editedDays
+                ? "Unsaved changes for this month."
+                : calendar[month]
+                  ? "Custom calendar saved for this month."
+                  : "Using defaults from company Time Settings."}
             </span>
 
             <div className="flex gap-2">
@@ -685,7 +713,7 @@ function LeaveCalendarModal({
               {canEdit && (
                 <button
                   type="button"
-                  disabled={saving}
+                  disabled={saving || seeding}
                   onClick={handleSaveClick}
                   className="inline-flex items-center gap-1.5 rounded-xl bg-[var(--color-brand)] px-4 py-2 text-xs font-semibold text-black transition-colors hover:bg-[var(--color-brand-hover)] disabled:opacity-50"
                 >
@@ -704,21 +732,18 @@ function LeaveCalendarModal({
 interface CalendarDayEditorProps {
   day: CalendarDay;
   disabled?: boolean;
-  onChange: (
-    date: string,
-    status: CalendarDayStatus,
-    label?: string,
-  ) => void;
+  onChange: (date: string, status: CalendarDayStatus, label?: string) => void;
 }
 
-function CalendarDayEditor({
-  day,
-  disabled,
-  onChange,
-}: CalendarDayEditorProps) {
+function CalendarDayEditor({ day, disabled, onChange }: CalendarDayEditorProps) {
   const [showHolidayInput, setShowHolidayInput] = useState(false);
+  const [committed, setCommitted] = useState(false);
 
-  const dayNumber = Number(day.date.split("-")[2]);
+  const dayNumber = Number(day.date.split("-")[2]) || "";
+  const safeStatus: CalendarDayStatus =
+    day.status === "working" || day.status === "resting" || day.status === "holiday"
+      ? day.status
+      : "resting";
 
   const statusClasses: Record<CalendarDayStatus, string> = {
     working: "border-[var(--color-success)]/30 bg-[var(--color-success)]/10",
@@ -726,27 +751,32 @@ function CalendarDayEditor({
     holiday: "border-[var(--color-warning)]/30 bg-[var(--color-warning)]/10",
   };
 
-  return (
-    <div
-      className={`relative min-h-[82px] rounded-xl border p-2 ${statusClasses[day.status]}`}
-    >
-      <div className="flex items-start justify-between">
-        <span className="text-xs font-semibold text-[var(--color-text)]">
-          {dayNumber}
-        </span>
+  const commitHoliday = (name: string) => {
+    if (committed) return;
+    setCommitted(true);
+    onChange(day.date, "holiday", name || "Holiday");
+    setShowHolidayInput(false);
+  };
 
-        {day.status === "holiday" && (
+  return (
+    <div className={`relative min-h-[82px] rounded-xl border p-2 ${statusClasses[safeStatus]}`}>
+      <div className="flex items-start justify-between">
+        <span className="text-xs font-semibold text-[var(--color-text)]">{dayNumber}</span>
+
+        {safeStatus === "holiday" && (
           <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-warning)]" />
         )}
       </div>
 
       <select
+        aria-label={`Status for day ${dayNumber}`}
         disabled={disabled}
-        value={day.status}
+        value={safeStatus}
         onChange={(event) => {
           const value = event.target.value as CalendarDayStatus;
 
           if (value === "holiday") {
+            setCommitted(false);
             setShowHolidayInput(true);
             onChange(day.date, "holiday", day.label || "Holiday");
           } else {
@@ -762,29 +792,21 @@ function CalendarDayEditor({
       </select>
 
       {day.label && !showHolidayInput && (
-        <p className="mt-1 truncate text-[9px] text-[var(--color-warning)]">
-          {day.label}
-        </p>
+        <p className="mt-1 truncate text-[9px] text-[var(--color-warning)]">{day.label}</p>
       )}
 
       {showHolidayInput && !disabled && (
         <input
           autoFocus
+          aria-label="Holiday name"
           placeholder="Holiday name"
           defaultValue={day.label ?? ""}
-          onBlur={(event) => {
-            onChange(day.date, "holiday", event.target.value || "Holiday");
-            setShowHolidayInput(false);
-          }}
+          onBlur={(event) => commitHoliday(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter") {
-              onChange(
-                day.date,
-                "holiday",
-                event.currentTarget.value || "Holiday",
-              );
-              setShowHolidayInput(false);
+              commitHoliday(event.currentTarget.value);
             } else if (event.key === "Escape") {
+              setCommitted(true);
               setShowHolidayInput(false);
             }
           }}
@@ -798,13 +820,8 @@ function CalendarDayEditor({
 function CalendarStat({ label, value }: { label: string; value: number }) {
   return (
     <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-3 py-2">
-      <p className="text-[9px] uppercase tracking-wider text-[var(--color-text-muted)]">
-        {label}
-      </p>
-
-      <p className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--color-text)]">
-        {value}
-      </p>
+      <p className="text-[9px] uppercase tracking-wider text-[var(--color-text-muted)]">{label}</p>
+      <p className="mt-0.5 text-sm font-semibold tabular-nums text-[var(--color-text)]">{value}</p>
     </div>
   );
 }
@@ -832,16 +849,10 @@ function LeaveApproversModal({ onClose }: LeaveApproversModalProps) {
       setError(null);
       try {
         const rows = await fetchCompanyApproversDirectory("leave");
-        if (!cancelled) {
-          setApprovers(rows);
-        }
+        if (!cancelled) setApprovers(rows);
       } catch (err) {
         if (!cancelled) {
-          setError(
-            err instanceof Error
-              ? err.message
-              : "Failed to load leave approvers.",
-          );
+          setError(err instanceof Error ? err.message : "Failed to load leave approvers.");
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -858,10 +869,7 @@ function LeaveApproversModal({ onClose }: LeaveApproversModalProps) {
     <LeaveModal title="Leave Approving Managers" icon={Users} onClose={onClose}>
       {loading && (
         <div className="flex items-center justify-center py-14">
-          <Loader2
-            size={22}
-            className="animate-spin text-[var(--color-text-muted)]"
-          />
+          <Loader2 size={22} className="animate-spin text-[var(--color-text-muted)]" />
         </div>
       )}
 
@@ -875,10 +883,7 @@ function LeaveApproversModal({ onClose }: LeaveApproversModalProps) {
         <div className="space-y-3">
           {approvers.length === 0 ? (
             <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-6 text-center">
-              <ShieldCheck
-                size={24}
-                className="mx-auto mb-2 text-[var(--color-text-muted)]"
-              />
+              <ShieldCheck size={24} className="mx-auto mb-2 text-[var(--color-text-muted)]" />
               <p className="text-xs font-medium text-[var(--color-text)]">
                 No dedicated leave approvers assigned yet
               </p>
@@ -895,17 +900,13 @@ function LeaveApproversModal({ onClose }: LeaveApproversModalProps) {
               >
                 <div className="flex items-center gap-3">
                   <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--color-brand)]/15">
-                    <ShieldCheck
-                      size={15}
-                      className="text-[var(--color-brand)]"
-                    />
+                    <ShieldCheck size={15} className="text-[var(--color-brand)]" />
                   </div>
 
                   <div>
                     <p className="text-xs font-semibold text-[var(--color-text)]">
                       {approver.fullName}
                     </p>
-
                     <p className="mt-0.5 text-[10px] text-[var(--color-text-muted)]">
                       {ROLES[approver.role]?.label ?? approver.role}
                       {approver.notes ? ` · ${approver.notes}` : ""}
@@ -989,10 +990,7 @@ function LeaveApplicationModal({
   );
 
   const selectedLeaveType = useMemo(
-    () =>
-      leaveTypes.find((item) => item.id === leaveTypeId) ??
-      leaveTypes[0] ??
-      null,
+    () => leaveTypes.find((item) => item.id === leaveTypeId) ?? leaveTypes[0] ?? null,
     [leaveTypes, leaveTypeId],
   );
 
@@ -1053,15 +1051,27 @@ function LeaveApplicationModal({
       return;
     }
 
+    const overlaps = applications.some(
+      (application) =>
+        application.employeeId === selectedEmployee.id &&
+        (application.status === "Pending" || application.status === "Approved") &&
+        fromDate <= application.toDate &&
+        toDate >= application.fromDate,
+    );
+
+    if (overlaps) {
+      setError(
+        "An active or pending leave application overlaps these dates for this employee.",
+      );
+      return;
+    }
+
     if (days <= 0) {
       setError("The selected period does not contain any working days.");
       return;
     }
 
-    if (
-      selectedLeaveType.maxConsecutiveDays &&
-      days > selectedLeaveType.maxConsecutiveDays
-    ) {
+    if (selectedLeaveType.maxConsecutiveDays && days > selectedLeaveType.maxConsecutiveDays) {
       setError(
         `${selectedLeaveType.name} allows at most ${selectedLeaveType.maxConsecutiveDays} consecutive working day(s).`,
       );
@@ -1079,21 +1089,6 @@ function LeaveApplicationModal({
       return;
     }
 
-    const overlaps = applications.some(
-      (application) =>
-        application.employeeId === selectedEmployee.id &&
-        (application.status === "Pending" || application.status === "Approved") &&
-        fromDate <= application.toDate &&
-        toDate >= application.fromDate,
-    );
-
-    if (overlaps) {
-      setError(
-        "An active or pending leave application overlaps these dates for this employee.",
-      );
-      return;
-    }
-
     setSaving(true);
     try {
       await onSubmit({
@@ -1104,14 +1099,10 @@ function LeaveApplicationModal({
         fromDate,
         toDate,
         days,
-        reason,
+        reason: reason.trim(),
       });
     } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Failed to submit leave application.",
-      );
+      setError(err instanceof Error ? err.message : "Failed to submit leave application.");
     } finally {
       setSaving(false);
     }
@@ -1121,8 +1112,7 @@ function LeaveApplicationModal({
     <LeaveModal title="Apply for Leave" icon={FileText} onClose={onClose}>
       {!canSubmit ? (
         <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-5 text-xs text-[var(--color-text-secondary)]">
-          Only HR Officers or System Administrators can submit leave
-          applications here.
+          Only HR Officers or System Administrators can submit leave applications here.
         </div>
       ) : employees.length === 0 ? (
         <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-5 text-center text-xs text-[var(--color-text-secondary)]">
@@ -1134,12 +1124,14 @@ function LeaveApplicationModal({
             <FormField label="Employee">
               <select
                 disabled={saving}
-                value={employeeId}
-                onChange={(event) => setEmployeeId(event.target.value)}
+                value={selectedEmployee?.id ?? ""}
+                onChange={(event) => {
+                  setEmployeeId(event.target.value);
+                  if (error) setError("");
+                }}
                 className="form-input"
               >
                 <option value="">Select employee</option>
-
                 {employees.map((item) => (
                   <option key={item.id} value={item.id}>
                     {item.name} {item.surname} — {item.employeeNumber}
@@ -1152,12 +1144,13 @@ function LeaveApplicationModal({
               <select
                 disabled={saving}
                 value={selectedLeaveType?.id ?? ""}
-                onChange={(event) => setLeaveTypeId(event.target.value)}
+                onChange={(event) => {
+                  setLeaveTypeId(event.target.value);
+                  if (error) setError("");
+                }}
                 className="form-input"
               >
-                {leaveTypes.length === 0 && (
-                  <option value="">No active leave types</option>
-                )}
+                {leaveTypes.length === 0 && <option value="">No active leave types</option>}
                 {leaveTypes.map((type) => (
                   <option key={type.id} value={type.id}>
                     {type.name} ({type.calculation})
@@ -1171,7 +1164,10 @@ function LeaveApplicationModal({
                 type="date"
                 disabled={saving}
                 value={fromDate}
-                onChange={(event) => setFromDate(event.target.value)}
+                onChange={(event) => {
+                  setFromDate(event.target.value);
+                  if (error) setError("");
+                }}
                 className="form-input"
               />
             </FormField>
@@ -1181,7 +1177,10 @@ function LeaveApplicationModal({
                 type="date"
                 disabled={saving}
                 value={toDate}
-                onChange={(event) => setToDate(event.target.value)}
+                onChange={(event) => {
+                  setToDate(event.target.value);
+                  if (error) setError("");
+                }}
                 className="form-input"
               />
             </FormField>
@@ -1206,16 +1205,11 @@ function LeaveApplicationModal({
                   <p className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
                     Requested working days
                   </p>
-
                   <p className="mt-1 text-xl font-semibold tabular-nums text-[var(--color-text)]">
                     {days}
                   </p>
                 </div>
-
-                <CalendarDays
-                  size={22}
-                  className="text-[var(--color-brand)]"
-                />
+                <CalendarDays size={22} className="text-[var(--color-brand)]" />
               </div>
             </div>
 
@@ -1224,14 +1218,12 @@ function LeaveApplicationModal({
                 <p className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
                   Available balance
                 </p>
-
                 <p className="mt-1 text-xl font-semibold tabular-nums text-[var(--color-text)]">
                   {employeeBalance.outstanding} days
                 </p>
-
                 <p className="mt-0.5 text-[10px] text-[var(--color-text-muted)]">
-                  Entitled {employeeBalance.entitlement} · Taken{" "}
-                  {employeeBalance.taken} · Pending {employeeBalance.pending}
+                  Entitled {employeeBalance.entitlement} · Taken {employeeBalance.taken} ·
+                  Pending {employeeBalance.pending}
                 </p>
               </div>
             )}
@@ -1239,8 +1231,8 @@ function LeaveApplicationModal({
 
           {selectedLeaveType && !selectedLeaveType.deductFromBalance && (
             <p className="mt-3 text-[11px] text-[var(--color-text-muted)]">
-              Note: {selectedLeaveType.name} does not deduct from the
-              employee&apos;s annual leave balance.
+              Note: {selectedLeaveType.name} does not deduct from the employee&apos;s annual
+              leave balance.
             </p>
           )}
 
@@ -1282,6 +1274,7 @@ function LeaveApplicationModal({
 
 interface OutstandingLeaveModalProps {
   employees: Employee[];
+  allEmployees: Employee[];
   applications: LeaveApplicationRecord[];
   canApprove: boolean;
   canManage: boolean;
@@ -1296,6 +1289,7 @@ interface OutstandingLeaveModalProps {
 
 function OutstandingLeaveModal({
   employees,
+  allEmployees,
   applications,
   canApprove,
   canManage,
@@ -1306,9 +1300,7 @@ function OutstandingLeaveModal({
   const [tab, setTab] = useState<"balances" | "applications">("balances");
   const [search, setSearch] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("All");
-  const [statusFilter, setStatusFilter] = useState<
-    "All" | LeaveApplicationStatus
-  >("All");
+  const [statusFilter, setStatusFilter] = useState<"All" | LeaveApplicationStatus>("All");
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
@@ -1316,16 +1308,13 @@ function OutstandingLeaveModal({
 
   const employeeMap = useMemo(() => {
     const map = new Map<string, Employee>();
-    for (const emp of employees) map.set(emp.id, emp);
+    for (const emp of allEmployees) map.set(emp.id, emp);
     return map;
-  }, [employees]);
+  }, [allEmployees]);
 
   const departments = useMemo(
-    () => [
-      "All",
-      ...new Set(employees.map((e) => e.department).filter(Boolean)),
-    ],
-    [employees],
+    () => ["All", ...new Set(allEmployees.map((e) => e.department).filter(Boolean))],
+    [allEmployees],
   );
 
   const balances = useMemo(() => {
@@ -1333,9 +1322,7 @@ function OutstandingLeaveModal({
 
     return employees
       .filter((emp) => {
-        if (departmentFilter !== "All" && emp.department !== departmentFilter) {
-          return false;
-        }
+        if (departmentFilter !== "All" && emp.department !== departmentFilter) return false;
         if (!q) return true;
         const fullName = `${emp.name} ${emp.surname}`.toLowerCase();
         return (
@@ -1348,30 +1335,30 @@ function OutstandingLeaveModal({
         const entitlement = Number(employee.leaveDaysEntitled || 0);
         const taken = applications
           .filter(
-            (application) =>
-              application.employeeId === employee.id &&
-              application.status === "Approved" &&
-              application.deductFromBalance,
+            (a) =>
+              a.employeeId === employee.id &&
+              a.status === "Approved" &&
+              a.deductFromBalance,
           )
-          .reduce((total, application) => total + application.days, 0);
+          .reduce((total, a) => total + a.days, 0);
 
         const pending = applications
           .filter(
-            (application) =>
-              application.employeeId === employee.id &&
-              application.status === "Pending" &&
-              application.deductFromBalance,
+            (a) =>
+              a.employeeId === employee.id &&
+              a.status === "Pending" &&
+              a.deductFromBalance,
           )
-          .reduce((total, application) => total + application.days, 0);
+          .reduce((total, a) => total + a.days, 0);
 
         const otherDays = applications
           .filter(
-            (application) =>
-              application.employeeId === employee.id &&
-              application.status === "Approved" &&
-              !application.deductFromBalance,
+            (a) =>
+              a.employeeId === employee.id &&
+              a.status === "Approved" &&
+              !a.deductFromBalance,
           )
-          .reduce((total, application) => total + application.days, 0);
+          .reduce((total, a) => total + a.days, 0);
 
         return {
           ...employee,
@@ -1390,16 +1377,9 @@ function OutstandingLeaveModal({
     return applications.filter((app) => {
       if (statusFilter !== "All" && app.status !== statusFilter) return false;
       const emp = employeeMap.get(app.employeeId);
-      if (
-        departmentFilter !== "All" &&
-        emp?.department !== departmentFilter
-      ) {
-        return false;
-      }
+      if (departmentFilter !== "All" && emp?.department !== departmentFilter) return false;
       if (!q) return true;
-      const empName = emp
-        ? `${emp.name} ${emp.surname}`.toLowerCase()
-        : "";
+      const empName = emp ? `${emp.name} ${emp.surname}`.toLowerCase() : "";
       return (
         empName.includes(q) ||
         (emp?.employeeNumber ?? "").toLowerCase().includes(q) ||
@@ -1426,55 +1406,40 @@ function OutstandingLeaveModal({
       setRejectingId(null);
       setRejectionReason("");
     } catch (err) {
-      setActionError(
-        err instanceof Error
-          ? err.message
-          : "Failed to update leave application.",
-      );
+      setActionError(err instanceof Error ? err.message : "Failed to update leave application.");
     } finally {
       setBusyId(null);
     }
   };
 
+  const tabClass = (active: boolean) =>
+    `-mb-px border-b-2 pb-2.5 text-xs font-medium transition-colors sm:text-sm ${
+      active
+        ? "border-[var(--color-brand)] font-semibold text-[var(--color-text)]"
+        : "border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
+    }`;
+
+  const statusBadgeClass = (status: LeaveApplicationStatus) => {
+    if (status === "Approved") return "bg-[var(--color-success)]/10 text-[var(--color-success)]";
+    if (status === "Rejected") return "bg-[var(--color-danger)]/10 text-[var(--color-danger)]";
+    if (status === "Cancelled") return "bg-[var(--color-surface-hover)] text-[var(--color-text-muted)]";
+    return "bg-[var(--color-warning)]/15 text-[var(--color-warning)]";
+  };
+
   return (
-    <LeaveModal
-      title="Outstanding Leave & Applications"
-      icon={Clock3}
-      onClose={onClose}
-      wide
-    >
+    <LeaveModal title="Outstanding Leave & Applications" icon={Clock3} onClose={onClose} wide>
       {loading ? (
         <div className="flex items-center justify-center py-16">
-          <Loader2
-            size={22}
-            className="animate-spin text-[var(--color-text-muted)]"
-          />
+          <Loader2 size={22} className="animate-spin text-[var(--color-text-muted)]" />
         </div>
       ) : (
         <div className="space-y-4">
-          {/* Tabs */}
           <div className="flex gap-6 border-b border-[var(--color-border)]">
-            <button
-              type="button"
-              onClick={() => setTab("balances")}
-              className={`-mb-px border-b-2 pb-2.5 text-xs font-medium transition-colors sm:text-sm ${
-                tab === "balances"
-                  ? "border-[var(--color-brand)] font-semibold text-[var(--color-text)]"
-                  : "border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
-              }`}
-            >
+            <button type="button" onClick={() => setTab("balances")} className={tabClass(tab === "balances")}>
               Employee Balances
             </button>
 
-            <button
-              type="button"
-              onClick={() => setTab("applications")}
-              className={`-mb-px border-b-2 pb-2.5 text-xs font-medium transition-colors sm:text-sm ${
-                tab === "applications"
-                  ? "border-[var(--color-brand)] font-semibold text-[var(--color-text)]"
-                  : "border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
-              }`}
-            >
+            <button type="button" onClick={() => setTab("applications")} className={tabClass(tab === "applications")}>
               Applications &amp; Approvals
               {pendingCount > 0 && (
                 <span className="ml-2 rounded-full bg-[var(--color-warning)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-warning)]">
@@ -1484,7 +1449,6 @@ function OutstandingLeaveModal({
             </button>
           </div>
 
-          {/* Filter bar */}
           <div className="flex flex-col gap-3 sm:flex-row">
             <div className="relative flex-1">
               <Search
@@ -1514,11 +1478,7 @@ function OutstandingLeaveModal({
             {tab === "applications" && (
               <select
                 value={statusFilter}
-                onChange={(e) =>
-                  setStatusFilter(
-                    e.target.value as "All" | LeaveApplicationStatus,
-                  )
-                }
+                onChange={(e) => setStatusFilter(e.target.value as "All" | LeaveApplicationStatus)}
                 className="form-input sm:w-40"
               >
                 <option value="All">All statuses</option>
@@ -1541,67 +1501,48 @@ function OutstandingLeaveModal({
               <table className="w-full text-left">
                 <thead>
                   <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-raised)]">
-                    <th className="px-4 py-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                      Employee
-                    </th>
-                    <th className="px-4 py-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                      Entitlement
-                    </th>
-                    <th className="px-4 py-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                      Taken
-                    </th>
-                    <th className="px-4 py-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                      Pending
-                    </th>
-                    <th className="px-4 py-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                      Other Leave
-                    </th>
-                    <th className="px-4 py-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                      Outstanding
-                    </th>
+                    {["Employee", "Entitlement", "Taken", "Pending", "Other Leave", "Outstanding"].map(
+                      (h) => (
+                        <th
+                          key={h}
+                          className="px-4 py-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]"
+                        >
+                          {h}
+                        </th>
+                      ),
+                    )}
                   </tr>
                 </thead>
 
                 <tbody>
                   {balances.length === 0 ? (
                     <tr>
-                      <td
-                        colSpan={6}
-                        className="px-4 py-12 text-center text-xs text-[var(--color-text-muted)]"
-                      >
+                      <td colSpan={6} className="px-4 py-12 text-center text-xs text-[var(--color-text-muted)]">
                         No matching active employees found.
                       </td>
                     </tr>
                   ) : (
                     balances.map((employee) => (
-                      <tr
-                        key={employee.id}
-                        className="border-b border-[var(--color-border)] last:border-0"
-                      >
+                      <tr key={employee.id} className="border-b border-[var(--color-border)] last:border-0">
                         <td className="px-4 py-3.5">
                           <p className="text-xs font-semibold text-[var(--color-text)]">
                             {employee.name} {employee.surname}
                           </p>
                           <p className="mt-0.5 text-[10px] text-[var(--color-text-muted)]">
                             {employee.employeeNumber}
-                            {employee.department
-                              ? ` · ${employee.department}`
-                              : ""}
+                            {employee.department ? ` · ${employee.department}` : ""}
                           </p>
                         </td>
 
                         <td className="px-4 py-3.5 text-xs tabular-nums text-[var(--color-text-secondary)]">
                           {employee.entitlement} days
                         </td>
-
                         <td className="px-4 py-3.5 text-xs tabular-nums text-[var(--color-text-secondary)]">
                           {employee.taken} days
                         </td>
-
                         <td className="px-4 py-3.5 text-xs tabular-nums text-[var(--color-warning)]">
                           {employee.pending} days
                         </td>
-
                         <td className="px-4 py-3.5 text-xs tabular-nums text-[var(--color-text-muted)]">
                           {employee.otherDays} days
                         </td>
@@ -1643,9 +1584,7 @@ function OutstandingLeaveModal({
                         <div>
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="text-xs font-semibold text-[var(--color-text)]">
-                              {emp
-                                ? `${emp.name} ${emp.surname}`
-                                : "Employee"}
+                              {emp ? `${emp.name} ${emp.surname}` : "Employee"}
                             </span>
                             {emp && (
                               <span className="text-[10px] text-[var(--color-text-muted)]">
@@ -1653,39 +1592,25 @@ function OutstandingLeaveModal({
                                 {emp.department ? ` · ${emp.department}` : ""}
                               </span>
                             )}
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                app.status === "Approved"
-                                  ? "bg-[var(--color-success)]/10 text-[var(--color-success)]"
-                                  : app.status === "Rejected"
-                                    ? "bg-[var(--color-danger)]/10 text-[var(--color-danger)]"
-                                    : app.status === "Cancelled"
-                                      ? "bg-[var(--color-surface-hover)] text-[var(--color-text-muted)]"
-                                      : "bg-[var(--color-warning)]/15 text-[var(--color-warning)]"
-                              }`}
-                            >
+                            <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${statusBadgeClass(app.status)}`}>
                               {app.status}
                             </span>
                           </div>
 
                           <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                            {app.leaveTypeName} · {app.fromDate} → {app.toDate}{" "}
-                            ({app.days} working day{app.days === 1 ? "" : "s"})
+                            {app.leaveTypeName} · {app.fromDate} → {app.toDate} ({app.days} working day
+                            {app.days === 1 ? "" : "s"})
                             {!app.deductFromBalance && " · non-deducting"}
                           </p>
 
                           {app.reason && (
-                            <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">
-                              {app.reason}
-                            </p>
+                            <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">{app.reason}</p>
                           )}
 
                           {app.reviewedByName && (
                             <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">
                               Reviewed by {app.reviewedByName}
-                              {app.rejectionReason
-                                ? ` · ${app.rejectionReason}`
-                                : ""}
+                              {app.rejectionReason ? ` · ${app.rejectionReason}` : ""}
                             </p>
                           )}
                         </div>
@@ -1745,9 +1670,7 @@ function OutstandingLeaveModal({
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() =>
-                                runReview(app.id, "Rejected", rejectionReason)
-                              }
+                              onClick={() => runReview(app.id, "Rejected", rejectionReason.trim())}
                               className="h-8 rounded-md bg-[var(--color-danger)] px-3 text-xs font-medium text-white hover:opacity-90 disabled:opacity-50"
                             >
                               Confirm Reject
@@ -1791,19 +1714,12 @@ function OutstandingLeaveModal({
    FORM FIELD
 ========================================================= */
 
-function FormField({
-  label,
-  children,
-}: {
-  label: string;
-  children: React.ReactNode;
-}) {
+function FormField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block">
       <span className="mb-2 block text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
         {label}
       </span>
-
       {children}
     </label>
   );
