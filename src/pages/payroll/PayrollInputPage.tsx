@@ -413,6 +413,8 @@ export function PayrollInputPage() {
               employee={resolvedEmployee}
               payrollPeriodId={effectivePeriodId}
               periodName={effectivePeriod?.name ?? "General"}
+              periodStartDate={effectivePeriod?.startDate}
+              periodEndDate={effectivePeriod?.endDate}
               canEdit={canEdit && !isPeriodLocked}
               initialProfile={
                 profiles.find((p) => p.employeeId === resolvedEmployee.id) ??
@@ -450,6 +452,8 @@ interface PayrollInputEditorProps {
   employee: Employee;
   payrollPeriodId: string | null;
   periodName: string;
+  periodStartDate?: string;
+  periodEndDate?: string;
   canEdit: boolean;
   initialProfile: EmployeePayrollProfile;
   initialPeriodInput: EmployeePeriodPayrollInput;
@@ -464,6 +468,8 @@ function PayrollInputEditor({
   employee,
   payrollPeriodId,
   periodName,
+  periodStartDate,
+  periodEndDate,
   canEdit,
   initialProfile,
   initialPeriodInput,
@@ -658,9 +664,14 @@ function PayrollInputEditor({
     setSyncingAttendance(true);
     setAttendanceNotice("");
 
-    const result = await fetchAttendanceAnalysisForEmployee(
-      employee.employeeNumber,
-    );
+    const result = await fetchAttendanceAnalysisForEmployee({
+      companyId,
+      employeeId: employee.id,
+      employeeNumber: employee.employeeNumber,
+      fromDate: periodStartDate,
+      toDate: periodEndDate,
+      holidays: timeSettings.holidays,
+    });
 
     if (result.ok) {
       setPeriodInput((curr) => ({

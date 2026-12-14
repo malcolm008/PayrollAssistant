@@ -185,7 +185,40 @@ export function AppRouter() {
         element={
           <ProtectedRoute>
             <AuthenticatedLayout>
-              <PayrollPage />
+              <PayrollPage key="register" initialTab="register" />
+            </AuthenticatedLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/payroll/register"
+        element={
+          <ProtectedRoute>
+            <AuthenticatedLayout>
+              <PayrollPage key="register" initialTab="register" />
+            </AuthenticatedLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/payroll/payslips"
+        element={
+          <ProtectedRoute>
+            <AuthenticatedLayout>
+              <PayrollPage key="payslips" initialTab="payslips" />
+            </AuthenticatedLayout>
+          </ProtectedRoute>
+        }
+      />
+
+      <Route
+        path="/payroll/history"
+        element={
+          <ProtectedRoute>
+            <AuthenticatedLayout>
+              <PayrollPage key="history" initialTab="history" />
             </AuthenticatedLayout>
           </ProtectedRoute>
         }

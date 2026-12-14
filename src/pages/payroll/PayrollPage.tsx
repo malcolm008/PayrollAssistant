@@ -1,826 +1,1355 @@
 import {
   AlertCircle,
+  AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   Calculator,
   Check,
-  ChevronDown,
+  CheckCircle2,
   Clock3,
   Download,
   Eye,
   FileText,
   History,
   ListChecks,
+  Loader2,
   Play,
-  Plus,
+  RefreshCw,
   Search,
+  Settings2,
+  SlidersHorizontal,
   UserCheck,
   Users,
-  WalletCards,
-  X,
+  XCircle,
 } from "lucide-react";
-
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useNavigate } from "react-router-dom";
 
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
-import { Input } from "../../components/ui/Input";
+import { useAdvances } from "../../hooks/useAdvances";
+import { useAuth } from "../../hooks/useAuth";
+import { useCompany } from "../../hooks/useCompany";
+import { useCompanyBankAccounts } from "../../hooks/useCompanyBankAccount";
+import { useEmployees } from "../../hooks/useEmployees";
+import { usePaymentMethods } from "../../hooks/usePaymentMethod";
+import { usePaymentVaribles } from "../../hooks/usePaymentVariables";
+import { usePayrollPeriod } from "../../hooks/usePayrollPeriod";
+import { usePayrollVariableSets } from "../../hooks/usePayrollVariableSets";
+import { useTimeSettings } from "../../hooks/useTimeSettings";
+import { calculatePeriodPayroll, formatMoney } from "../../lib/payrollCalculator";
+import { canApproveTask, hasModuleAccess, isSystemAdmin } from "../../lib/permissions";
+import { fetchAdvances } from "../../services/advances";
+import { fetchIncomeTaxBands, resolveTaxBandsForPeriod } from "../../services/incomeTax";
+import { fetchSalaryIncrementBatches } from "../../services/increments";
+import { fetchLeaveWorkspaceData } from "../../services/leave";
+import { fetchPayslipBroadcasts } from "../../services/payslipBroadcast";
+import { fetchPayrollInputsSnapshot } from "../../services/payrollInput";
+import { fetchPayrollRegistrations } from "../../services/payrollRegistrations";
+import {
+  fetchCompanyStatutorySettings,
+  fetchPayrollRuns,
+  saveProcessedPayrollRun,
+  transitionPayrollRun,
+  upsertCompanyStatutorySettings,
+} from "../../services/payrollRuns";
+import { fetchPensionReceipts } from "../../services/pensionReceipts";
+import type { AdvanceRecord } from "../../types/advance";
+import type { SalaryIncrementBatch } from "../../types/increment";
+import type { CalendarDay } from "../../types/leave";
+import {
+  DEFAULT_STATUTORY_SETTINGS,
+  type CalculatedPayrollEmployee,
+  type CompanyStatutorySettings,
+  type PayrollRunRecord,
+  type PayrollRunStatus,
+} from "../../types/payrollCalculation";
+import type {
+  EmployeePayrollProfile,
+  EmployeePeriodPayrollInput,
+} from "../../types/payrollInput";
+import type { PayrollRegistrationRecord } from "../../types/payrollRegistration";
+import type { BroadcastRecord } from "../../types/payslipBroadcast";
+import type { PensionReceipt } from "../../types/pension";
+import type { IncomeTaxBandRecord } from "../../types/taxBand";
+import { PayrollBreakdownModal } from "./PayrollBreakdownModal";
+import { StatutorySettingsModal } from "./StatutorySettingsModal";
 
-/* =========================================================
-   TYPES
-========================================================= */
+export type PayrollWorkspaceTab = "register" | "payslips" | "history";
 
-type PayrollStatus =
-  | "Draft"
-  | "Processing"
-  | "Processed"
-  | "Paid";
-
-type PayrollWorkspace =
-  | "overview"
-  | "allowances"
-  | "deductions"
-  | "overtime"
-  | "payslips"
-  | "history";
-
-interface Employee {
-  id: string;
-  employeeNumber: string;
-  name: string;
-  department: string;
-  position: string;
-  basicSalary: number;
+interface PayrollPageProps {
+  initialTab?: PayrollWorkspaceTab;
 }
 
-interface PayrollEmployee extends Employee {
-  allowances: {
-    housing: number;
-    transport: number;
-    other: number;
-  };
-
-  deductions: {
-    paye: number;
-    pension: number;
-    health: number;
-    other: number;
-  };
-
-  overtimeHours: number;
-  overtimeAmount: number;
-  status: PayrollStatus;
+function escapeCsv(value: string | number): string {
+  const s = String(value ?? "");
+  if (/[",\n]/.test(s)) {
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+  return s;
 }
 
-interface PayrollHistoryRecord {
-  id: string;
-  period: string;
-  employeeCount: number;
-  gross: number;
-  deductions: number;
-  net: number;
-  status: "Processed" | "Paid";
-  processedDate: string;
-}
+export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
+  const navigate = useNavigate();
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? "";
+  const canManagePayroll =
+    isSystemAdmin(user) || hasModuleAccess(user, "payroll", 3);
+  const canApprovePayroll = canApproveTask(user, "payroll");
 
-const employeeDirectory: Employee[] = [
-  {
-    id: "EMP-0001",
-    employeeNumber: "EMP-0001",
-    name: "John Mwangi",
-    department: "Finance",
-    position: "Accountant",
-    basicSalary: 1500000,
-  },
-  {
-    id: "EMP-0002",
-    employeeNumber: "EMP-0002",
-    name: "Sarah Johnson",
-    department: "Human Resources",
-    position: "HR Manager",
-    basicSalary: 2200000,
-  },
-  {
-    id: "EMP-0003",
-    employeeNumber: "EMP-0003",
-    name: "Michael Smith",
-    department: "Information Technology",
-    position: "Software Engineer",
-    basicSalary: 2800000,
-  },
-  {
-    id: "EMP-0004",
-    employeeNumber: "EMP-0004",
-    name: "Amina Hassan",
-    department: "Administration",
-    position: "Administrator",
-    basicSalary: 1200000,
-  },
-  {
-    id: "EMP-0005",
-    employeeNumber: "EMP-0005",
-    name: "David Kimaro",
-    department: "Operations",
-    position: "Operations Officer",
-    basicSalary: 1800000,
-  },
-  {
-    id: "EMP-0006",
-    employeeNumber: "EMP-0006",
-    name: "Grace Mollel",
-    department: "Sales",
-    position: "Sales Executive",
-    basicSalary: 1650000,
-  },
-  {
-    id: "EMP-0007",
-    employeeNumber: "EMP-0007",
-    name: "Daniel Joseph",
-    department: "Information Technology",
-    position: "Systems Administrator",
-    basicSalary: 2400000,
-  },
-  {
-    id: "EMP-0008",
-    employeeNumber: "EMP-0008",
-    name: "Neema Peter",
-    department: "Human Resources",
-    position: "HR Officer",
-    basicSalary: 1400000,
-  },
-];
+  const { company } = useCompany();
+  const { employees } = useEmployees();
+  const { periods, activePeriod } = usePayrollPeriod();
+  const { settings: timeSettings } = useTimeSettings();
+  const { paymentVariables } = usePaymentVaribles();
+  const { variablesOf } = usePayrollVariableSets();
+  const { paymentMethods } = usePaymentMethod();
+  const { accounts: bankAccounts } = useCompanyBankAccounts();
+  const { advances: contextAdvances } = useAdvances();
 
-const initialRegisteredEmployees = [
-  "EMP-0001",
-  "EMP-0002",
-  "EMP-0003",
-  "EMP-0004",
-];
-
-const initialHistory: PayrollHistoryRecord[] = [
-  {
-    id: "PAY-2026-07",
-    period: "July 2026",
-    employeeCount: 4,
-    gross: 9450000,
-    deductions: 1975000,
-    net: 7475000,
-    status: "Paid",
-    processedDate: "2026-07-28",
-  },
-  {
-    id: "PAY-2026-06",
-    period: "June 2026",
-    employeeCount: 4,
-    gross: 9450000,
-    deductions: 1975000,
-    net: 7475000,
-    status: "Paid",
-    processedDate: "2026-06-28",
-  },
-  {
-    id: "PAY-2026-05",
-    period: "May 2026",
-    employeeCount: 3,
-    gross: 8050000,
-    deductions: 1531000,
-    net: 6519000,
-    status: "Paid",
-    processedDate: "2026-05-28",
-  },
-];
-
-const formatCurrency = (value: number) =>
-  new Intl.NumberFormat("en-TZ", {
-    style: "currency",
-    currency: "TZS",
-    maximumFractionDigits: 0,
-  }).format(value);
-
-const getAllowances = (employee: PayrollEmployee) =>
-  employee.allowances.housing +
-  employee.allowances.transport +
-  employee.allowances.other;
-
-const getDeductions = (employee: PayrollEmployee) =>
-  employee.deductions.paye +
-  employee.deductions.pension +
-  employee.deductions.health +
-  employee.deductions.other;
-
-const getGrossSalary = (employee: PayrollEmployee) =>
-  employee.basicSalary +
-  getAllowances(employee) +
-  employee.overtimeAmount;
-
-const getNetSalary = (employee: PayrollEmployee) =>
-  getGrossSalary(employee) - getDeductions(employee);
-
-const getInitials = (name: string) =>
-  name
-    .split(" ")
-    .map((part) => part[0])
-    .join("")
-    .slice(0, 2)
-    .toUpperCase();
-
-/* =========================================================
-   PAGE
-========================================================= */
-
-export function PayrollPage() {
-  const [period, setPeriod] = useState("August 2026");
-
-  const [registeredIds, setRegisteredIds] = useState<string[]>(
-    initialRegisteredEmployees,
+  const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
+  const effectivePeriodId =
+    selectedPeriodId ?? activePeriod?.id ?? periods[0]?.id ?? null;
+  const effectivePeriod = useMemo(
+    () => periods.find((p) => p.id === effectivePeriodId) ?? null,
+    [periods, effectivePeriodId],
   );
 
-  const [payroll, setPayroll] = useState<PayrollEmployee[]>(
-    employeeDirectory
-      .filter((employee) =>
-        initialRegisteredEmployees.includes(employee.id),
-      )
-      .map((employee) => ({
-        ...employee,
+  const [workspace, setWorkspace] = useState<PayrollWorkspaceTab>(initialTab);
+  const [search, setSearch] = useState("");
+  const [departmentFilter, setDepartmentFilter] = useState("All");
 
-        allowances: {
-          housing:
-            employee.id === "EMP-0001"
-              ? 300000
-              : employee.id === "EMP-0002"
-                ? 400000
-                : employee.id === "EMP-0003"
-                  ? 500000
-                  : 200000,
-          transport:
-            employee.id === "EMP-0001"
-              ? 150000
-              : employee.id === "EMP-0002"
-                ? 200000
-                : employee.id === "EMP-0003"
-                  ? 250000
-                  : 100000,
-          other:
-            employee.id === "EMP-0001"
-              ? 50000
-              : employee.id === "EMP-0002"
-                ? 100000
-                : employee.id === "EMP-0003"
-                  ? 150000
-                  : 0,
-        },
-
-        deductions: {
-          paye:
-            employee.id === "EMP-0001"
-              ? 215000
-              : employee.id === "EMP-0002"
-                ? 390000
-                : employee.id === "EMP-0003"
-                  ? 560000
-                  : 120000,
-          pension: employee.basicSalary * 0.1,
-          health: employee.basicSalary * 0.02,
-          other: employee.id === "EMP-0003" ? 25000 : 0,
-        },
-
-        overtimeHours: 0,
-        overtimeAmount: 0,
-
-        status:
-          employee.id === "EMP-0004"
-            ? "Draft"
-            : "Processed",
-      })),
+  // Loaded Supabase datasets
+  const [registrations, setRegistrations] = useState<
+    PayrollRegistrationRecord[]
+  >([]);
+  const [profiles, setProfiles] = useState<EmployeePayrollProfile[]>([]);
+  const [periodInputs, setPeriodInputs] = useState<
+    EmployeePeriodPayrollInput[]
+  >([]);
+  const [fallbackInputs, setFallbackInputs] = useState<
+    EmployeePeriodPayrollInput[]
+  >([]);
+  const [taxBands, setTaxBands] = useState<IncomeTaxBandRecord[]>([]);
+  const [statutory, setStatutory] = useState<CompanyStatutorySettings>(
+    DEFAULT_STATUTORY_SETTINGS,
+  );
+  const [leaveCalendar, setLeaveCalendar] = useState<
+    Record<string, CalendarDay[]>
+  >({});
+  const [incrementBatches, setIncrementBatches] = useState<
+    SalaryIncrementBatch[]
+  >([]);
+  const [broadcasts, setBroadcasts] = useState<BroadcastRecord[]>([]);
+  const [pensionReceipts, setPensionReceipts] = useState<PensionReceipt[]>([]);
+  const [runs, setRuns] = useState<PayrollRunRecord[]>([]);
+  const [freshAdvances, setFreshAdvances] = useState<AdvanceRecord[] | null>(
+    null,
   );
 
-  const [history, setHistory] =
-    useState<PayrollHistoryRecord[]>(initialHistory);
+  const [loadedKey, setLoadedKey] = useState<string>("");
+  const [loadError, setLoadError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [actionNotice, setActionNotice] = useState("");
+  const [refreshTick, setRefreshTick] = useState(0);
 
-  const [workspace, setWorkspace] =
-    useState<PayrollWorkspace>("overview");
+  const snapshotKey =
+    companyId && effectivePeriodId
+      ? `${companyId}:${effectivePeriodId}:${refreshTick}`
+      : "";
+  const loading = Boolean(snapshotKey) && loadedKey !== snapshotKey;
 
-  const [showRegisterModal, setShowRegisterModal] =
-    useState(false);
+  // Modals
+  const [showStatutoryModal, setShowStatutoryModal] = useState(false);
+  const [showProcessConfirm, setShowProcessConfirm] = useState(false);
+  const [processingRun, setProcessingRun] = useState(false);
+  const [busyRunId, setBusyRunId] = useState<string | null>(null);
+  const [inspectTarget, setInspectTarget] = useState<{
+    item: CalculatedPayrollEmployee;
+    mode: "breakdown" | "payslip";
+  } | null>(null);
 
-  const [showRunPayroll, setShowRunPayroll] =
-    useState(false);
+  useEffect(() => {
+    if (!companyId || !effectivePeriodId) return;
+    let cancelled = false;
+    const currentKey = `${companyId}:${effectivePeriodId}:${refreshTick}`;
 
-  const [selectedEmployee, setSelectedEmployee] =
-    useState<PayrollEmployee | null>(null);
+    async function load() {
+      try {
+        const [
+          regRows,
+          periodSnap,
+          fallbackSnap,
+          bandRows,
+          statSettings,
+          leaveData,
+          incBatches,
+          broadcastRows,
+          receiptRows,
+          runRows,
+        ] = await Promise.all([
+          fetchPayrollRegistrations(companyId, effectivePeriodId!),
+          fetchPayrollInputsSnapshot(companyId, effectivePeriodId!),
+          fetchPayrollInputsSnapshot(companyId, null),
+          fetchIncomeTaxBands(companyId),
+          fetchCompanyStatutorySettings(companyId),
+          fetchLeaveWorkspaceData(companyId),
+          fetchSalaryIncrementBatches(companyId),
+          fetchPayslipBroadcasts(companyId),
+          fetchPensionReceipts(companyId),
+          fetchPayrollRuns(companyId),
+        ]);
 
-  const [showPayslip, setShowPayslip] =
-    useState(false);
-
-  const [showPeriodModal, setShowPeriodModal] =
-    useState(false);
-
-  const [showComponentModal, setShowComponentModal] =
-    useState<"allowance" | "deduction" | "overtime" | null>(
-      null,
-    );
-
-  /* =======================================================
-     CALCULATIONS
-  ======================================================= */
-
-  const totalGross = payroll.reduce(
-    (total, employee) => total + getGrossSalary(employee),
-    0,
-  );
-
-  const totalDeductions = payroll.reduce(
-    (total, employee) => total + getDeductions(employee),
-    0,
-  );
-
-  const totalNet = payroll.reduce(
-    (total, employee) => total + getNetSalary(employee),
-    0,
-  );
-
-  const processedCount = payroll.filter(
-    (employee) =>
-      employee.status === "Processed" ||
-      employee.status === "Paid",
-  ).length;
-
-  const draftCount = payroll.filter(
-    (employee) => employee.status === "Draft",
-  ).length;
-
-  const processing =
-    payroll.some(
-      (employee) => employee.status === "Processing",
-    );
-
-  /* =======================================================
-     REGISTER EMPLOYEES
-  ======================================================= */
-
-  const registerEmployees = (ids: string[]) => {
-    const uniqueIds = Array.from(
-      new Set([...registeredIds, ...ids]),
-    );
-
-    setRegisteredIds(uniqueIds);
-
-    const newEmployees = employeeDirectory
-      .filter(
-        (employee) =>
-          ids.includes(employee.id) &&
-          !payroll.some(
-            (record) => record.id === employee.id,
-          ),
-      )
-      .map((employee) => ({
-        ...employee,
-
-        allowances: {
-          housing: 0,
-          transport: 0,
-          other: 0,
-        },
-
-        deductions: {
-          paye: 0,
-          pension: employee.basicSalary * 0.1,
-          health: employee.basicSalary * 0.02,
-          other: 0,
-        },
-
-        overtimeHours: 0,
-        overtimeAmount: 0,
-
-        status: "Draft" as PayrollStatus,
-      }));
-
-    if (newEmployees.length > 0) {
-      setPayroll((current) => [
-        ...current,
-        ...newEmployees,
-      ]);
+        if (!cancelled) {
+          setRegistrations(regRows);
+          setProfiles(periodSnap.profiles);
+          setPeriodInputs(periodSnap.periodInputs);
+          setFallbackInputs(fallbackSnap.periodInputs);
+          setTaxBands(bandRows);
+          setStatutory(statSettings);
+          setLeaveCalendar(leaveData.calendar);
+          setIncrementBatches(incBatches);
+          setBroadcasts(broadcastRows);
+          setPensionReceipts(receiptRows);
+          setRuns(runRows);
+          setLoadError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(
+            err instanceof Error
+              ? err.message
+              : "Failed to load payroll calculation data.",
+          );
+        }
+      } finally {
+        if (!cancelled) setLoadedKey(currentKey);
+      }
     }
 
-    setShowRegisterModal(false);
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, effectivePeriodId, refreshTick]);
+
+  const deductionVariables = useMemo(
+    () => [
+      ...variablesOf("deduction"),
+      ...variablesOf("bill"),
+      ...variablesOf("advance"),
+    ],
+    [variablesOf],
+  );
+
+  const resolvedTax = useMemo(
+    () => resolveTaxBandsForPeriod(taxBands, effectivePeriodId),
+    [taxBands, effectivePeriodId],
+  );
+
+  const advances = freshAdvances ?? contextAdvances;
+
+  const calculated = useMemo(() => {
+    if (!effectivePeriod) {
+      return calculatePeriodPayroll({
+        period: {
+          id: "",
+          companyId,
+          periodCode: "",
+          name: "Not set",
+          frequency: "Monthly",
+          startDate: new Date().toISOString().slice(0, 10),
+          endDate: new Date().toISOString().slice(0, 10),
+          paymentDate: "",
+          inputCutoffDate: "",
+          status: "Open",
+          notes: "",
+          createdAt: "",
+        },
+        registrations: [],
+        employees: [],
+        profiles: [],
+        periodInputs: [],
+        fallbackInputs: [],
+        paymentVariables: [],
+        deductionVariables: [],
+        taxBands: resolvedTax.bands,
+        taxSource: resolvedTax.source,
+        timeSettings,
+        leaveCalendar: {},
+        statutory,
+        advances: [],
+        incrementBatches: [],
+        paymentMethods: [],
+        bankAccounts: [],
+      });
+    }
+
+    return calculatePeriodPayroll({
+      period: effectivePeriod,
+      registrations,
+      employees,
+      profiles,
+      periodInputs,
+      fallbackInputs,
+      paymentVariables,
+      deductionVariables,
+      taxBands: resolvedTax.bands,
+      taxSource: resolvedTax.source,
+      timeSettings,
+      leaveCalendar,
+      statutory,
+      advances,
+      incrementBatches,
+      paymentMethods,
+      bankAccounts,
+    });
+  }, [
+    effectivePeriod,
+    companyId,
+    registrations,
+    employees,
+    profiles,
+    periodInputs,
+    fallbackInputs,
+    paymentVariables,
+    deductionVariables,
+    resolvedTax,
+    timeSettings,
+    leaveCalendar,
+    statutory,
+    advances,
+    incrementBatches,
+    paymentMethods,
+    bankAccounts,
+  ]);
+
+  const periodBroadcast = useMemo(
+    () =>
+      broadcasts.find(
+        (b) =>
+          b.payrollPeriodId === effectivePeriodId ||
+          b.payrollPeriod === effectivePeriod?.name,
+      ) ?? null,
+    [broadcasts, effectivePeriodId, effectivePeriod],
+  );
+
+  const periodPensionReceipt = useMemo(
+    () =>
+      pensionReceipts.find((r) => r.payrollPeriodId === effectivePeriodId) ??
+      null,
+    [pensionReceipts, effectivePeriodId],
+  );
+
+  const periodRuns = useMemo(
+    () => runs.filter((r) => r.payrollPeriodId === effectivePeriodId),
+    [runs, effectivePeriodId],
+  );
+
+  const latestActiveRunForPeriod = useMemo(
+    () => periodRuns.find((r) => r.status !== "Voided") ?? null,
+    [periodRuns],
+  );
+
+  const departments = useMemo(
+    () => [
+      "All",
+      ...Array.from(
+        new Set(calculated.items.map((i) => i.department).filter(Boolean)),
+      ).sort((a, b) => a.localeCompare(b)),
+    ],
+    [calculated.items],
+  );
+
+  const filterList = useCallback(
+    (list: CalculatedPayrollEmployee[]) => {
+      const q = search.trim().toLowerCase();
+      return list.filter((item) => {
+        if (departmentFilter !== "All" && item.department !== departmentFilter) {
+          return false;
+        }
+        if (!q) return true;
+        return (
+          item.employeeName.toLowerCase().includes(q) ||
+          item.employeeNumber.toLowerCase().includes(q) ||
+          item.department.toLowerCase().includes(q) ||
+          item.jobTitle.toLowerCase().includes(q)
+        );
+      });
+    },
+    [search, departmentFilter],
+  );
+
+  const filteredRegisterItems = useMemo(
+    () => filterList(calculated.items),
+    [filterList, calculated.items],
+  );
+
+  const payslipItems = useMemo(
+    () =>
+      latestActiveRunForPeriod
+        ? latestActiveRunForPeriod.items
+        : calculated.items,
+    [latestActiveRunForPeriod, calculated.items],
+  );
+
+  const filteredPayslipItems = useMemo(
+    () => filterList(payslipItems),
+    [filterList, payslipItems],
+  );
+
+  const handleSaveStatutory = async (next: CompanyStatutorySettings) => {
+    if (!companyId) throw new Error("No active company selected.");
+    const saved = await upsertCompanyStatutorySettings(companyId, next, user?.id);
+    setStatutory(saved);
+    setActionNotice("Statutory & calculation parameters updated.");
   };
 
-  /* =======================================================
-     UNREGISTER EMPLOYEE
-  ======================================================= */
+  const handleProcessPayroll = async () => {
+    if (!canManagePayroll || !effectivePeriod || !companyId || processingRun) {
+      return;
+    }
+    setProcessingRun(true);
+    setActionError("");
+    setActionNotice("");
 
-  const unregisterEmployee = (id: string) => {
-    setRegisteredIds((current) =>
-      current.filter((employeeId) => employeeId !== id),
-    );
+    try {
+      const savedRun = await saveProcessedPayrollRun({
+        companyId,
+        payrollPeriodId: effectivePeriod.id,
+        payrollPeriodName: effectivePeriod.name,
+        taxSource: resolvedTax.source,
+        totals: calculated.totals,
+        items: calculated.items,
+        broadcastMessage: periodBroadcast?.message ?? "",
+        processedBy: user?.id,
+        processedByName: user?.name,
+        previousRunsCountForPeriod: periodRuns.length,
+      });
 
-    setPayroll((current) =>
-      current.filter((employee) => employee.id !== id),
-    );
+      setRuns((curr) => [savedRun, ...curr]);
+      setShowProcessConfirm(false);
+      setActionNotice(
+        `Processed Payroll Run #${savedRun.runNumber} for ${effectivePeriod.name} (${savedRun.totals.employeeCount} employees).`,
+      );
+      setWorkspace("history");
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Failed to process payroll run.",
+      );
+    } finally {
+      setProcessingRun(false);
+    }
   };
 
-  /* =======================================================
-     RUN PAYROLL
-  ======================================================= */
+  const handleTransitionRun = async (
+    run: PayrollRunRecord,
+    nextStatus: "Approved" | "Paid" | "Voided",
+  ) => {
+    if (!companyId || busyRunId) return;
+    setBusyRunId(run.id);
+    setActionError("");
+    setActionNotice("");
 
-  const handleRunPayroll = () => {
-    setPayroll((current) =>
-      current.map((employee) => ({
-        ...employee,
-        status: "Processed",
-      })),
-    );
+    try {
+      const updated = await transitionPayrollRun({
+        companyId,
+        run,
+        nextStatus,
+        reviewerName: user?.name,
+        advances,
+        onPaidAdvanceRepaymentRecorded: async () => {
+          const latestAdv = await fetchAdvances(companyId);
+          setFreshAdvances(latestAdv);
+        },
+      });
 
-    setHistory((current) => [
-      {
-        id: `PAY-${period.replace(" ", "-")}`,
-        period,
-        employeeCount: payroll.length,
-        gross: totalGross,
-        deductions: totalDeductions,
-        net: totalNet,
-        status: "Processed",
-        processedDate: new Date()
-          .toISOString()
-          .slice(0, 10),
-      },
-      ...current,
-    ]);
-
-    setShowRunPayroll(false);
+      setRuns((curr) => curr.map((r) => (r.id === updated.id ? updated : r)));
+      setActionNotice(
+        `Payroll Run #${updated.runNumber} (${updated.payrollPeriodName}) marked ${updated.status}.`,
+      );
+      setRefreshTick((t) => t + 1);
+    } catch (err) {
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : "Failed to update payroll run status.",
+      );
+    } finally {
+      setBusyRunId(null);
+    }
   };
 
-  /* =======================================================
-     MAIN PAGE
-  ======================================================= */
+  const handleExportCsv = () => {
+    const headers = [
+      "Employee Number",
+      "Employee Name",
+      "Department",
+      "Payment Status",
+      "Basic Salary",
+      "Permanent Allowances",
+      "Temporary Payments",
+      "Other Temp (Taxable/No Pension)",
+      "Other Temp (Pension/Non-Taxable)",
+      "Other Temp (Exempt)",
+      "Overtime",
+      "Gross Pay",
+      "Taxable Gross",
+      "Pensionable Pay",
+      "Chargeable Income",
+      "PAYE",
+      "Pension Scheme",
+      "Pension (Emp)",
+      "Provident Fund (Emp)",
+      "Union Dues",
+      "Deductions Input",
+      "Bills Input",
+      "Advances Input",
+      "Advance Ledger Recovery",
+      "Total Deductions",
+      "Net Pay",
+      "Pension (Er)",
+      "PF (Er)",
+      "WCF (Er)",
+      "SDL (Er)",
+      "Total Employer Cost",
+    ];
+
+    const rows = filteredRegisterItems.map((i) =>
+      [
+        i.employeeNumber,
+        i.employeeName,
+        i.department,
+        i.paymentStatus,
+        i.basicSalary,
+        i.permanentTotal,
+        i.temporaryTotal,
+        i.otherTaxableNoPension,
+        i.otherPensionNonTaxable,
+        i.otherNonTaxableNoPension,
+        i.overtimeAmount,
+        i.grossPay,
+        i.taxableGross,
+        i.pensionablePay,
+        i.chargeableIncome,
+        i.paye,
+        i.pensionScheme,
+        i.pensionEmployee,
+        i.pfEmployee,
+        i.tradeUnionDues,
+        i.deductionsInput,
+        i.billsInput,
+        i.advancesInput,
+        i.advanceLedger,
+        i.totalDeductions,
+        i.netPay,
+        i.pensionEmployer,
+        i.pfEmployer,
+        i.wcfEmployer,
+        i.sdlEmployer,
+        i.totalEmployerCost,
+      ]
+        .map(escapeCsv)
+        .join(","),
+    );
+
+    const csv = [headers.map(escapeCsv).join(","), ...rows].join("\n");
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `payroll-register-${effectivePeriod?.periodCode ?? "period"}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  };
+
+  const isPeriodLocked = effectivePeriod?.status === "Locked";
+  const { totals } = calculated;
 
   return (
-    <div className="space-y-6">
-      {/* =====================================================
-          HEADER
-      ===================================================== */}
-
+    <div className="space-y-6 pb-12">
+      {/* HEADER */}
       <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
         <div>
           <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-[var(--color-brand)]">
             <span className="h-px w-5 bg-[var(--color-brand)]" />
-            Payroll
+            Payroll Calculation &amp; Register
           </div>
 
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-text)]">
             Payroll Workspace
           </h1>
+          <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+            Computes Basic Salary, Increments, Payment Variables, Overtime, Pension, Provident Fund, Progressive PAYE, Advances, WCF &amp; SDL.
+          </p>
         </div>
 
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5">
+            <Clock3 size={14} className="text-[var(--color-brand)]" />
+            <select
+              value={effectivePeriodId ?? ""}
+              onChange={(e) => setSelectedPeriodId(e.target.value)}
+              className="bg-transparent text-xs font-semibold text-[var(--color-text)] outline-none"
+            >
+              {periods.length === 0 ? (
+                <option value="">No periods configured</option>
+              ) : (
+                periods.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name} ({p.status})
+                  </option>
+                ))
+              )}
+            </select>
+          </div>
+
           <Button
             variant="secondary"
-            onClick={() => setShowPeriodModal(true)}
+            className="h-8 px-3 text-xs"
+            onClick={() => setRefreshTick((t) => t + 1)}
+            disabled={loading}
           >
-            <Clock3 size={16} />
-            {period}
+            <RefreshCw size={14} className={loading ? "animate-spin" : ""} />
+            Recalculate
           </Button>
 
           <Button
-            onClick={() => setShowRegisterModal(true)}
+            variant="secondary"
+            className="h-8 px-3 text-xs"
+            onClick={() => setShowStatutoryModal(true)}
           >
-            <UserCheck size={16} />
-            Register Employees
+            <SlidersHorizontal size={14} />
+            Statutory Rates
+          </Button>
+
+          <Button
+            variant="secondary"
+            className="h-8 px-3 text-xs"
+            onClick={() => navigate("/payroll/registration")}
+          >
+            <UserCheck size={14} />
+            Registration
           </Button>
         </div>
       </div>
 
-      {/* =====================================================
-          CURRENT PERIOD BANNER
-      ===================================================== */}
-
+      {/* CURRENT PERIOD BANNER */}
       <Card className="overflow-hidden">
         <div className="relative p-6">
-          <div className="absolute right-0 top-0 h-32 w-32 rounded-full bg-[var(--color-brand)]/5 blur-3xl" />
-
-          <div className="relative flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="flex h-2 w-2 rounded-full bg-[var(--color-brand)]" />
-
+          <div className="relative flex flex-col gap-5 lg:flex-row lg:items-center lg:justify-between">
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--color-text-muted)]">
-                  Current Period
+                  Selected Period
                 </span>
+                <span className="rounded-full bg-[var(--color-brand-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--color-brand)]">
+                  Tax Schedule:{" "}
+                  {resolvedTax.source === "period"
+                    ? "Period-Specific"
+                    : resolvedTax.source === "general"
+                      ? "General (All Periods)"
+                      : "Default PAYE Bands"}
+                </span>
+                {latestActiveRunForPeriod && (
+                  <RunStatusBadge status={latestActiveRunForPeriod.status} />
+                )}
               </div>
 
-              <div className="mt-2 flex flex-wrap items-center gap-3">
+              <div className="flex flex-wrap items-baseline gap-3">
                 <h2 className="text-xl font-semibold text-[var(--color-text)]">
-                  {period}
+                  {effectivePeriod?.name ?? "No payroll period selected"}
                 </h2>
-
-                <PayrollStatusBadge
-                  status={
-                    processing
-                      ? "Processing"
-                      : draftCount > 0
-                        ? "Draft"
-                        : "Processed"
-                  }
-                />
+                {effectivePeriod && (
+                  <span className="text-xs text-[var(--color-text-muted)]">
+                    {effectivePeriod.startDate} → {effectivePeriod.endDate} · Pay
+                    Date {effectivePeriod.paymentDate}
+                  </span>
+                )}
               </div>
 
-              <p className="mt-2 text-xs text-[var(--color-text-secondary)]">
-                {registeredIds.length} employees registered
-              </p>
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-[var(--color-text-secondary)]">
+                <span>{registrations.length} registered employees</span>
+                <span>
+                  Pension Receipts:{" "}
+                  {periodPensionReceipt
+                    ? [
+                        periodPensionReceipt.nssfReceiptNumber && "NSSF",
+                        periodPensionReceipt.psssfReceiptNumber && "PSSSF",
+                        periodPensionReceipt.companyPFReceiptNumber &&
+                          "Company PF",
+                      ]
+                        .filter(Boolean)
+                        .join(", ") || "Draft saved"
+                    : "Not recorded"}
+                </span>
+                {periodBroadcast && (
+                  <span className="text-[var(--color-brand)]">
+                    Broadcast message attached to payslips
+                  </span>
+                )}
+              </div>
             </div>
 
-            <Button
-              onClick={() => setShowRunPayroll(true)}
-              disabled={registeredIds.length === 0}
-            >
-              <Play size={15} />
-              Process Payroll
-            </Button>
+            <div className="flex flex-wrap gap-2.5">
+              <Button
+                variant="secondary"
+                onClick={handleExportCsv}
+                disabled={filteredRegisterItems.length === 0}
+              >
+                <Download size={15} />
+                Export CSV
+              </Button>
+
+              <Button
+                onClick={() => setShowProcessConfirm(true)}
+                disabled={
+                  !canManagePayroll ||
+                  isPeriodLocked ||
+                  !effectivePeriod ||
+                  calculated.items.length === 0 ||
+                  loading
+                }
+              >
+                <Play size={15} />
+                Process Payroll
+              </Button>
+            </div>
           </div>
         </div>
       </Card>
 
-      {/* =====================================================
-          SUMMARY
-      ===================================================== */}
+      {/* ALERTS & WARNINGS */}
+      {loadError && (
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-4 py-3 text-xs text-[var(--color-danger)]">
+          <AlertCircle size={15} className="shrink-0" />
+          {loadError}
+        </div>
+      )}
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      {actionError && (
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--color-danger)]/30 bg-[var(--color-danger)]/10 px-4 py-3 text-xs text-[var(--color-danger)]">
+          <AlertCircle size={15} className="shrink-0" />
+          {actionError}
+        </div>
+      )}
+
+      {actionNotice && (
+        <div className="flex items-center gap-2 rounded-xl border border-[var(--color-success)]/30 bg-[var(--color-success)]/10 px-4 py-3 text-xs text-[var(--color-success)]">
+          <CheckCircle2 size={15} className="shrink-0" />
+          {actionNotice}
+        </div>
+      )}
+
+      {(totals.pendingIncrementCount > 0 ||
+        totals.onHoldCount > 0 ||
+        totals.negativeNetCount > 0) && (
+        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-[var(--color-warning)]/35 bg-[var(--color-warning)]/10 px-4 py-3 text-xs text-[var(--color-warning)]">
+          <AlertTriangle size={15} className="shrink-0" />
+          {totals.pendingIncrementCount > 0 && (
+            <span>
+              {totals.pendingIncrementCount} registered employee(s) have a Pending increment awaiting approval.
+            </span>
+          )}
+          {totals.onHoldCount > 0 && (
+            <span>
+              {totals.onHoldCount} employee(s) currently have Payment Status On Hold/Suspended.
+            </span>
+          )}
+          {totals.negativeNetCount > 0 && (
+            <span>
+              {totals.negativeNetCount} employee(s) have negative Net Pay due to deductions exceeding earnings.
+            </span>
+          )}
+        </div>
+      )}
+
+      {/* KPI SUMMARY */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
         <SummaryCard
-          label="Registered"
-          value={registeredIds.length.toString()}
-          description={`${processedCount} processed`}
+          label="Registered Employees"
+          value={String(totals.employeeCount)}
+          description={
+            totals.onHoldCount > 0
+              ? `${totals.onHoldCount} on hold / suspended`
+              : "All active for disbursement"
+          }
           icon={<Users size={17} />}
         />
-
         <SummaryCard
           label="Gross Payroll"
-          value={formatCurrency(totalGross)}
-          description="Before deductions"
+          value={formatMoney(totals.totalGrossPay)}
+          description={`Basic ${formatMoney(totals.totalBasicSalary)}`}
           icon={<ArrowUpRight size={17} />}
           iconClass="text-[var(--color-success)] bg-[var(--color-success)]/10"
         />
-
         <SummaryCard
-          label="Deductions"
-          value={formatCurrency(totalDeductions)}
-          description="PAYE & statutory"
+          label="Employee Deductions"
+          value={formatMoney(totals.totalDeductions)}
+          description={`PAYE ${formatMoney(totals.totalPaye)} · Pen ${formatMoney(totals.totalPensionEmployee)}`}
           icon={<ArrowDownRight size={17} />}
           iconClass="text-[var(--color-danger)] bg-[var(--color-danger)]/10"
         />
-
         <SummaryCard
-          label="Net Payroll"
-          value={formatCurrency(totalNet)}
-          description="Take-home"
+          label="Net Payable"
+          value={formatMoney(totals.totalNetPay)}
+          description="Take-home pay"
           icon={<Check size={17} />}
-          iconClass="text-[var(--color-success)] bg-[var(--color-success)]/10"
+          iconClass="text-[var(--color-brand)] bg-[var(--color-brand-soft)]"
+        />
+        <SummaryCard
+          label="Employer Cost (CTC)"
+          value={formatMoney(totals.totalEmployerCost)}
+          description={`Er Pen ${formatMoney(totals.totalEmployerPension)} · WCF+SDL ${formatMoney(totals.totalEmployerWcf + totals.totalEmployerSdl)}`}
+          icon={<Settings2 size={17} />}
         />
       </div>
 
-      {/* =====================================================
-          PAYROLL WORKSPACE
-          Single navigation surface — register, components,
-          payslips and history all live here instead of being
-          duplicated as separate action/component card grids.
-      ===================================================== */}
-
+      {/* WORKSPACE TABS */}
       <Card className="overflow-hidden">
         <div className="flex flex-wrap border-b border-[var(--color-border)]">
           <WorkspaceTab
-            active={workspace === "overview"}
+            active={workspace === "register"}
             icon={<ListChecks size={15} />}
-            label="Register"
-            onClick={() => setWorkspace("overview")}
+            label="Payroll Register"
+            onClick={() => setWorkspace("register")}
           />
-
-          <WorkspaceTab
-            active={workspace === "allowances"}
-            icon={<WalletCards size={15} />}
-            label="Allowances"
-            onClick={() => setWorkspace("allowances")}
-          />
-
-          <WorkspaceTab
-            active={workspace === "deductions"}
-            icon={<Calculator size={15} />}
-            label="Deductions"
-            onClick={() => setWorkspace("deductions")}
-          />
-
-          <WorkspaceTab
-            active={workspace === "overtime"}
-            icon={<Clock3 size={15} />}
-            label="Overtime"
-            onClick={() => setWorkspace("overtime")}
-          />
-
           <WorkspaceTab
             active={workspace === "payslips"}
             icon={<FileText size={15} />}
-            label="Payslips"
+            label={`Payslips (${payslipItems.length})`}
             onClick={() => setWorkspace("payslips")}
           />
-
           <WorkspaceTab
             active={workspace === "history"}
             icon={<History size={15} />}
-            label="History"
+            label={`Processed Runs (${runs.length})`}
             onClick={() => setWorkspace("history")}
           />
         </div>
 
         <div className="p-6">
-          {workspace === "overview" && (
-            <PayrollRegisterLauncher
-              employeeCount={payroll.length}
-              totalNet={totalNet}
-              onOpen={() => setShowRegisterModal(true)}
-            />
+          {(workspace === "register" || workspace === "payslips") && (
+            <div className="mb-5 flex flex-col gap-3 sm:flex-row">
+              <div className="relative flex-1">
+                <Search
+                  size={14}
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
+                />
+                <input
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search registered employee, number, department, or role..."
+                  className="form-input pl-9"
+                />
+              </div>
+
+              <select
+                value={departmentFilter}
+                onChange={(e) => setDepartmentFilter(e.target.value)}
+                className="form-input sm:w-52"
+              >
+                {departments.map((d) => (
+                  <option key={d} value={d}>
+                    {d === "All" ? "All departments" : d}
+                  </option>
+                ))}
+              </select>
+            </div>
           )}
 
-          {workspace === "allowances" && (
-            <ComponentWorkspace
-              title="Allowances"
-              description="Earnings components for this payroll."
-              icon={<WalletCards size={21} />}
-              onAdd={() =>
-                setShowComponentModal("allowance")
-              }
-            >
-              <ComponentSummary
-                title="Total Allowances"
-                value={formatCurrency(
-                  payroll.reduce(
-                    (total, employee) =>
-                      total + getAllowances(employee),
-                    0,
-                  ),
+          {loading ? (
+            <div className="flex items-center justify-center py-16">
+              <Loader2
+                size={22}
+                className="animate-spin text-[var(--color-text-muted)]"
+              />
+            </div>
+          ) : workspace === "register" ? (
+            filteredRegisterItems.length === 0 ? (
+              <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-10 text-center">
+                <Calculator
+                  size={28}
+                  className="mx-auto mb-3 text-[var(--color-text-muted)]"
+                />
+                <p className="text-sm font-medium text-[var(--color-text)]">
+                  {calculated.items.length === 0
+                    ? "No registered employees for this payroll period"
+                    : "No registered employees match your filters"}
+                </p>
+                <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+                  {calculated.items.length === 0
+                    ? "Configure employee Payroll Input and register them in Payroll Registration first."
+                    : "Try adjusting your search query or department filter."}
+                </p>
+                {calculated.items.length === 0 && (
+                  <div className="mt-4 flex justify-center gap-2">
+                    <Button
+                      variant="secondary"
+                      className="h-8 px-3 text-xs"
+                      onClick={() => navigate("/payroll/input")}
+                    >
+                      Go to Payroll Input
+                    </Button>
+                    <Button
+                      className="h-8 px-3 text-xs"
+                      onClick={() => navigate("/payroll/registration")}
+                    >
+                      Register Employees
+                    </Button>
+                  </div>
                 )}
-              />
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border border-[var(--color-border)]">
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-raised)]">
+                      <th className="px-4 py-3 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        Employee
+                      </th>
+                      <th className="px-4 py-3 text-right text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        Basic
+                      </th>
+                      <th className="px-4 py-3 text-right text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        Allow + OT
+                      </th>
+                      <th className="px-4 py-3 text-right text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        Gross Pay
+                      </th>
+                      <th className="px-4 py-3 text-right text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        PAYE
+                      </th>
+                      <th className="px-4 py-3 text-right text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        Pension / PF
+                      </th>
+                      <th className="px-4 py-3 text-right text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        Other Ded.
+                      </th>
+                      <th className="px-4 py-3 text-right text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        Net Pay
+                      </th>
+                      <th className="px-4 py-3 text-right text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        Er Cost
+                      </th>
+                      <th className="px-4 py-3 text-right text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        Actions
+                      </th>
+                    </tr>
+                  </thead>
 
-              <ComponentSummary
-                title="Employees with Allowances"
-                value={
-                  payroll
-                    .filter(
-                      (employee) =>
-                        getAllowances(employee) > 0,
-                    )
-                    .length.toString()
-                }
-              />
-            </ComponentWorkspace>
-          )}
+                  <tbody className="divide-y divide-[var(--color-border)]">
+                    {filteredRegisterItems.map((item) => {
+                      const otherDed =
+                        item.tradeUnionDues +
+                        item.deductionsInput +
+                        item.billsInput +
+                        item.advancesInput +
+                        item.advanceLedger;
 
-          {workspace === "deductions" && (
-            <ComponentWorkspace
-              title="Deductions"
-              description="Statutory and other deductions."
-              icon={<Calculator size={21} />}
-              onAdd={() =>
-                setShowComponentModal("deduction")
-              }
-            >
-              <ComponentSummary
-                title="Total Deductions"
-                value={formatCurrency(totalDeductions)}
-              />
+                      return (
+                        <tr
+                          key={item.employeeId}
+                          className="hover:bg-[var(--color-surface-hover)]/60"
+                        >
+                          <td className="px-4 py-3.5">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-semibold text-[var(--color-text)]">
+                                {item.employeeName}
+                              </span>
+                              {item.paymentStatus !== "Active" && (
+                                <span className="rounded-full bg-[var(--color-warning)]/15 px-1.5 py-0.5 text-[9px] font-semibold text-[var(--color-warning)]">
+                                  {item.paymentStatus}
+                                </span>
+                              )}
+                              {item.breakdown.increment.hasPendingIncrement && (
+                                <span className="rounded-full bg-[var(--color-info)]/15 px-1.5 py-0.5 text-[9px] font-semibold text-[var(--color-info)]">
+                                  Pending Inc.
+                                </span>
+                              )}
+                            </div>
+                            <p className="mt-0.5 text-[10px] text-[var(--color-text-muted)]">
+                              {item.employeeNumber} · {item.department}
+                            </p>
+                          </td>
 
-              <ComponentSummary
-                title="Employees Affected"
-                value={payroll.length.toString()}
-              />
-            </ComponentWorkspace>
-          )}
+                          <td className="px-4 py-3.5 text-right text-xs tabular-nums text-[var(--color-text-secondary)]">
+                            {formatMoney(item.basicSalary, item.currency)}
+                          </td>
 
-          {workspace === "overtime" && (
-            <ComponentWorkspace
-              title="Overtime"
-              description="Overtime hours and additional pay."
-              icon={<Clock3 size={21} />}
-              onAdd={() =>
-                setShowComponentModal("overtime")
-              }
-            >
-              <ComponentSummary
-                title="Overtime Hours"
-                value={payroll
-                  .reduce(
-                    (total, employee) =>
-                      total + employee.overtimeHours,
-                    0,
-                  )
-                  .toString()}
-              />
+                          <td className="px-4 py-3.5 text-right text-xs tabular-nums text-[var(--color-text-secondary)]">
+                            {formatMoney(
+                              item.allowancesTotal + item.overtimeAmount,
+                              item.currency,
+                            )}
+                          </td>
 
-              <ComponentSummary
-                title="Overtime Pay"
-                value={formatCurrency(
-                  payroll.reduce(
-                    (total, employee) =>
-                      total + employee.overtimeAmount,
-                    0,
-                  ),
+                          <td className="px-4 py-3.5 text-right text-xs font-medium tabular-nums text-[var(--color-text)]">
+                            {formatMoney(item.grossPay, item.currency)}
+                          </td>
+
+                          <td className="px-4 py-3.5 text-right text-xs tabular-nums text-[var(--color-danger)]">
+                            {formatMoney(item.paye, item.currency)}
+                          </td>
+
+                          <td className="px-4 py-3.5 text-right text-xs tabular-nums text-[var(--color-text-secondary)]">
+                            {formatMoney(
+                              item.pensionEmployee + item.pfEmployee,
+                              item.currency,
+                            )}
+                          </td>
+
+                          <td className="px-4 py-3.5 text-right text-xs tabular-nums text-[var(--color-text-secondary)]">
+                            {formatMoney(otherDed, item.currency)}
+                          </td>
+
+                          <td
+                            className={`px-4 py-3.5 text-right text-xs font-semibold tabular-nums ${
+                              item.hasNegativeNet
+                                ? "text-[var(--color-danger)]"
+                                : "text-[var(--color-success)]"
+                            }`}
+                          >
+                            {formatMoney(item.netPay, item.currency)}
+                          </td>
+
+                          <td className="px-4 py-3.5 text-right text-xs tabular-nums text-[var(--color-text-muted)]">
+                            {formatMoney(item.totalEmployerCost, item.currency)}
+                          </td>
+
+                          <td className="px-4 py-3.5 text-right">
+                            <Button
+                              variant="secondary"
+                              className="h-8 px-3 text-xs"
+                              onClick={() =>
+                                setInspectTarget({ item, mode: "breakdown" })
+                              }
+                            >
+                              <Eye size={13} />
+                              Inspect
+                            </Button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+
+                  <tfoot>
+                    <tr className="border-t-2 border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] font-semibold">
+                      <td className="px-4 py-3 text-xs text-[var(--color-text)]">
+                        Totals ({filteredRegisterItems.length})
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs tabular-nums text-[var(--color-text)]">
+                        {formatMoney(totals.totalBasicSalary)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs tabular-nums text-[var(--color-text)]">
+                        {formatMoney(
+                          totals.totalAllowances + totals.totalOvertime,
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs tabular-nums text-[var(--color-text)]">
+                        {formatMoney(totals.totalGrossPay)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs tabular-nums text-[var(--color-danger)]">
+                        {formatMoney(totals.totalPaye)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs tabular-nums text-[var(--color-text)]">
+                        {formatMoney(
+                          totals.totalPensionEmployee + totals.totalPfEmployee,
+                        )}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs tabular-nums text-[var(--color-text)]">
+                        {formatMoney(totals.totalOtherDeductions)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs tabular-nums text-[var(--color-brand)]">
+                        {formatMoney(totals.totalNetPay)}
+                      </td>
+                      <td className="px-4 py-3 text-right text-xs tabular-nums text-[var(--color-text)]">
+                        {formatMoney(totals.totalEmployerCost)}
+                      </td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )
+          ) : workspace === "payslips" ? (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-4 py-2.5 text-xs text-[var(--color-text-secondary)]">
+                <span>
+                  {latestActiveRunForPeriod
+                    ? `Showing Run #${latestActiveRunForPeriod.runNumber} (${latestActiveRunForPeriod.status}) snapshot for ${effectivePeriod?.name ?? "period"}.`
+                    : "Showing live calculated payslip previews (process payroll to lock snapshot)."}
+                </span>
+                {periodBroadcast && (
+                  <span className="font-medium text-[var(--color-brand)]">
+                    Includes Payslip Broadcast Message
+                  </span>
                 )}
-              />
-            </ComponentWorkspace>
-          )}
+              </div>
 
-          {workspace === "payslips" && (
-            <PayslipWorkspace
-              payroll={payroll}
-              onView={(employee) => {
-                setSelectedEmployee(employee);
-                setShowPayslip(true);
-              }}
-            />
-          )}
+              {filteredPayslipItems.length === 0 ? (
+                <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-4 py-12 text-center text-xs text-[var(--color-text-muted)]">
+                  No payslips available for this period.
+                </div>
+              ) : (
+                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {filteredPayslipItems.map((item) => (
+                    <div
+                      key={item.employeeId}
+                      className="flex flex-col justify-between rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-4"
+                    >
+                      <div>
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="text-sm font-semibold text-[var(--color-text)]">
+                              {item.employeeName}
+                            </p>
+                            <p className="text-[11px] text-[var(--color-text-muted)]">
+                              {item.employeeNumber} · {item.department}
+                            </p>
+                          </div>
+                          <span className="rounded-full bg-[var(--color-brand-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-brand)]">
+                            {item.registrationStatus}
+                          </span>
+                        </div>
 
-          {workspace === "history" && (
-            <PayrollHistory
-              history={history}
-            />
+                        <div className="mt-4 grid grid-cols-3 gap-2 border-t border-[var(--color-border)] pt-3 text-xs">
+                          <div>
+                            <p className="text-[10px] text-[var(--color-text-muted)]">
+                              Gross
+                            </p>
+                            <p className="font-medium tabular-nums text-[var(--color-text)]">
+                              {formatMoney(item.grossPay, item.currency)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-[var(--color-text-muted)]">
+                              Deductions
+                            </p>
+                            <p className="font-medium tabular-nums text-[var(--color-danger)]">
+                              -{formatMoney(item.totalDeductions, item.currency)}
+                            </p>
+                          </div>
+                          <div>
+                            <p className="text-[10px] text-[var(--color-text-muted)]">
+                              Net Pay
+                            </p>
+                            <p className="font-semibold tabular-nums text-[var(--color-success)]">
+                              {formatMoney(item.netPay, item.currency)}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 flex justify-end border-t border-[var(--color-border)] pt-3">
+                        <Button
+                          variant="secondary"
+                          className="h-8 px-3 text-xs"
+                          onClick={() =>
+                            setInspectTarget({ item, mode: "payslip" })
+                          }
+                        >
+                          <FileText size={13} />
+                          Open &amp; Print Payslip
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : runs.length === 0 ? (
+            <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-4 py-12 text-center text-xs text-[var(--color-text-muted)]">
+              No processed payroll runs saved yet. Process payroll from the Payroll Register tab.
+            </div>
+          ) : (
+            <div className="divide-y divide-[var(--color-border)] rounded-xl border border-[var(--color-border)]">
+              {runs.map((run) => {
+                const isBusy = busyRunId === run.id;
+                return (
+                  <div
+                    key={run.id}
+                    className="flex flex-col gap-4 p-4 lg:flex-row lg:items-center lg:justify-between"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-[var(--color-text)]">
+                          {run.payrollPeriodName} — Run #{run.runNumber}
+                        </span>
+                        <RunStatusBadge status={run.status} />
+                        <span className="rounded-full bg-[var(--color-surface-raised)] px-2 py-0.5 text-[10px] text-[var(--color-text-muted)]">
+                          Tax: {run.taxSource}
+                        </span>
+                      </div>
+
+                      <p className="text-xs text-[var(--color-text-secondary)]">
+                        {run.totals.employeeCount} employees · Gross{" "}
+                        {formatMoney(run.totals.totalGrossPay)} · Deductions{" "}
+                        {formatMoney(run.totals.totalDeductions)} · Net{" "}
+                        <strong className="text-[var(--color-text)]">
+                          {formatMoney(run.totals.totalNetPay)}
+                        </strong>{" "}
+                        · Employer Cost {formatMoney(run.totals.totalEmployerCost)}
+                      </p>
+
+                      <p className="text-[10px] text-[var(--color-text-muted)]">
+                        Processed by {run.processedByName || "Payroll Officer"} on{" "}
+                        {new Date(run.processedAt).toLocaleString()}
+                        {run.approvedByName
+                          ? ` · Approved by ${run.approvedByName}`
+                          : ""}
+                        {run.paidAt
+                          ? ` · Paid ${new Date(run.paidAt).toLocaleDateString()}`
+                          : ""}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {canApprovePayroll && run.status === "Processed" && (
+                        <Button
+                          variant="secondary"
+                          className="h-8 px-3 text-xs"
+                          disabled={isBusy}
+                          onClick={() => handleTransitionRun(run, "Approved")}
+                        >
+                          <CheckCircle2 size={13} />
+                          Approve Run
+                        </Button>
+                      )}
+
+                      {canApprovePayroll &&
+                        (run.status === "Processed" ||
+                          run.status === "Approved") && (
+                          <Button
+                            className="h-8 px-3 text-xs"
+                            disabled={isBusy}
+                            onClick={() => handleTransitionRun(run, "Paid")}
+                          >
+                            <Check size={13} />
+                            Mark Paid
+                          </Button>
+                        )}
+
+                      {canManagePayroll && run.status === "Processed" && (
+                        <Button
+                          variant="secondary"
+                          className="h-8 px-3 text-xs"
+                          disabled={isBusy}
+                          onClick={() => handleTransitionRun(run, "Voided")}
+                        >
+                          <XCircle size={13} />
+                          Void
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           )}
         </div>
       </Card>
 
-      {/* =====================================================
-          REGISTER EMPLOYEES MODAL
-      ===================================================== */}
-
-      {showRegisterModal && (
-        <RegisterEmployeesModal
-          employees={employeeDirectory}
-          registeredIds={registeredIds}
-          onClose={() => setShowRegisterModal(false)}
-          onRegister={registerEmployees}
-          onUnregister={unregisterEmployee}
-        />
-      )}
-
-      {/* =====================================================
-          RUN PAYROLL MODAL
-      ===================================================== */}
-
-      {showRunPayroll && (
-        <RunPayrollModal
-          period={period}
-          employeeCount={payroll.length}
-          gross={totalGross}
-          deductions={totalDeductions}
-          net={totalNet}
-          onClose={() => setShowRunPayroll(false)}
-          onRun={handleRunPayroll}
-        />
-      )}
-
-      {/* =====================================================
-          PERIOD MODAL
-      ===================================================== */}
-
-      {showPeriodModal && (
-        <PeriodModal
-          period={period}
-          onClose={() => setShowPeriodModal(false)}
-          onChange={(value) => {
-            setPeriod(value);
-            setShowPeriodModal(false);
+      {/* PROCESS CONFIRMATION MODAL */}
+      {showProcessConfirm && (
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget && !processingRun) {
+              setShowProcessConfirm(false);
+            }
           }}
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-6 shadow-2xl">
+            <h3 className="text-base font-semibold text-[var(--color-text)]">
+              Process Payroll for {effectivePeriod?.name}
+            </h3>
+            <p className="mt-1 text-xs text-[var(--color-text-muted)]">
+              Saves a permanent calculation snapshot and payslips for{" "}
+              {totals.employeeCount} registered employee(s).
+            </p>
+
+            <div className="mt-4 space-y-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-4 text-xs">
+              <div className="flex justify-between">
+                <span className="text-[var(--color-text-secondary)]">
+                  Total Gross Payroll
+                </span>
+                <span className="font-semibold tabular-nums text-[var(--color-text)]">
+                  {formatMoney(totals.totalGrossPay)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-[var(--color-text-secondary)]">
+                  Total Employee Deductions
+                </span>
+                <span className="font-semibold tabular-nums text-[var(--color-danger)]">
+                  -{formatMoney(totals.totalDeductions)}
+                </span>
+              </div>
+              <div className="flex justify-between border-t border-[var(--color-border)] pt-2">
+                <span className="font-semibold text-[var(--color-text)]">
+                  Net Payable
+                </span>
+                <span className="font-bold tabular-nums text-[var(--color-brand)]">
+                  {formatMoney(totals.totalNetPay)}
+                </span>
+              </div>
+              <div className="flex justify-between text-[var(--color-text-muted)]">
+                <span>Total Employer Statutory &amp; Cost</span>
+                <span className="tabular-nums">
+                  {formatMoney(totals.totalEmployerCost)}
+                </span>
+              </div>
+            </div>
+
+            <div className="mt-6 flex justify-end gap-2">
+              <Button
+                variant="secondary"
+                disabled={processingRun}
+                onClick={() => setShowProcessConfirm(false)}
+              >
+                Cancel
+              </Button>
+              <Button disabled={processingRun} onClick={handleProcessPayroll}>
+                {processingRun && <Loader2 size={14} className="animate-spin" />}
+                Confirm &amp; Process
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* STATUTORY SETTINGS MODAL */}
+      {showStatutoryModal && (
+        <StatutorySettingsModal
+          settings={statutory}
+          canEdit={canManagePayroll}
+          onSave={handleSaveStatutory}
+          onClose={() => setShowStatutoryModal(false)}
         />
       )}
 
-      {/* =====================================================
-          COMPONENT MODAL
-      ===================================================== */}
-
-      {showComponentModal && (
-        <ComponentModal
-          type={showComponentModal}
-          onClose={() => setShowComponentModal(null)}
-        />
-      )}
-
-      {/* =====================================================
-          PAYSLIP MODAL
-      ===================================================== */}
-
-      {showPayslip && selectedEmployee && (
-        <PayslipModal
-          employee={selectedEmployee}
-          period={period}
-          onClose={() => {
-            setShowPayslip(false);
-            setSelectedEmployee(null);
-          }}
+      {/* EMPLOYEE BREAKDOWN / PAYSLIP MODAL */}
+      {inspectTarget && (
+        <PayrollBreakdownModal
+          item={inspectTarget.item}
+          period={effectivePeriod}
+          company={company}
+          broadcastMessage={
+            latestActiveRunForPeriod?.broadcastMessage ||
+            periodBroadcast?.message ||
+            ""
+          }
+          initialMode={inspectTarget.mode}
+          onClose={() => setInspectTarget(null)}
         />
       )}
     </div>
   );
 }
-
-/* =========================================================
-   SUMMARY CARD
-========================================================= */
 
 function SummaryCard({
   label,
@@ -838,22 +1367,20 @@ function SummaryCard({
   return (
     <Card className="p-5">
       <div className="flex items-start justify-between gap-4">
-        <div>
+        <div className="min-w-0">
           <p className="text-xs font-medium text-[var(--color-text-muted)]">
             {label}
           </p>
-
-          <p className="mt-2 text-xl font-semibold text-[var(--color-text)]">
+          <p className="mt-2 truncate text-lg font-semibold tabular-nums text-[var(--color-text)]">
             {value}
           </p>
-
-          <p className="mt-2 text-[10px] text-[var(--color-text-muted)]">
+          <p className="mt-1.5 truncate text-[10px] text-[var(--color-text-muted)]">
             {description}
           </p>
         </div>
 
         <div
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${iconClass}`}
+          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${iconClass}`}
         >
           {icon}
         </div>
@@ -861,10 +1388,6 @@ function SummaryCard({
     </Card>
   );
 }
-
-/* =========================================================
-   WORKSPACE TAB
-========================================================= */
 
 function WorkspaceTab({
   active,
@@ -881,10 +1404,10 @@ function WorkspaceTab({
     <button
       type="button"
       onClick={onClick}
-      className={`flex items-center gap-2 border-b-2 px-4 py-3 text-xs font-medium transition-colors ${
+      className={`flex items-center gap-2 border-b-2 px-5 py-3.5 text-xs font-medium transition-colors ${
         active
-          ? "border-[var(--color-brand)] text-[var(--color-brand)]"
-          : "border-transparent text-[var(--color-text-muted)] hover:text-[var(--color-text-secondary)]"
+          ? "border-[var(--color-brand)] font-semibold text-[var(--color-text)]"
+          : "border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
       }`}
     >
       {icon}
@@ -893,1231 +1416,19 @@ function WorkspaceTab({
   );
 }
 
-/* =========================================================
-   REGISTER LAUNCHER
-
-   Notice there is NO payroll table here.
-========================================================= */
-
-function PayrollRegisterLauncher({
-  employeeCount,
-  totalNet,
-  onOpen,
-}: {
-  employeeCount: number;
-  totalNet: number;
-  onOpen: () => void;
-}) {
-  return (
-    <div className="flex flex-col gap-6 lg:flex-row lg:items-center lg:justify-between">
-      <div>
-        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
-          <ListChecks size={21} />
-        </div>
-
-        <h3 className="mt-4 text-base font-semibold text-[var(--color-text)]">
-          Payroll Register
-        </h3>
-
-        <p className="mt-1 max-w-xl text-xs leading-5 text-[var(--color-text-secondary)]">
-          Review and manage employees included in this payroll run.
-        </p>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-5">
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.15em] text-[var(--color-text-muted)]">
-            Employees
-          </p>
-
-          <p className="mt-1 text-lg font-semibold text-[var(--color-text)]">
-            {employeeCount}
-          </p>
-        </div>
-
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.15em] text-[var(--color-text-muted)]">
-            Net Payroll
-          </p>
-
-          <p className="mt-1 text-lg font-semibold text-[var(--color-text)]">
-            {formatCurrency(totalNet)}
-          </p>
-        </div>
-
-        <Button onClick={onOpen}>
-          <Eye size={15} />
-          Open Register
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-/* =========================================================
-   COMPONENT WORKSPACE
-========================================================= */
-
-function ComponentWorkspace({
-  title,
-  description,
-  icon,
-  onAdd,
-  children,
-}: {
-  title: string;
-  description: string;
-  icon: ReactNode;
-  onAdd: () => void;
-  children: ReactNode;
-}) {
-  return (
-    <div>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex gap-3">
-          <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
-            {icon}
-          </div>
-
-          <div>
-            <h3 className="text-sm font-semibold text-[var(--color-text)]">
-              {title}
-            </h3>
-
-            <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-              {description}
-            </p>
-          </div>
-        </div>
-
-        <Button
-          variant="secondary"
-          onClick={onAdd}
-        >
-          <Plus size={15} />
-          Add
-        </Button>
-      </div>
-
-      <div className="mt-6 grid gap-4 sm:grid-cols-2">
-        {children}
-      </div>
-    </div>
-  );
-}
-
-/* =========================================================
-   COMPONENT SUMMARY
-========================================================= */
-
-function ComponentSummary({
-  title,
-  value,
-}: {
-  title: string;
-  value: string;
-}) {
-  return (
-    <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
-      <p className="text-[10px] uppercase tracking-[0.15em] text-[var(--color-text-muted)]">
-        {title}
-      </p>
-
-      <p className="mt-2 text-lg font-semibold text-[var(--color-text)]">
-        {value}
-      </p>
-    </div>
-  );
-}
-
-/* =========================================================
-   PAYSLIP WORKSPACE
-========================================================= */
-
-function PayslipWorkspace({
-  payroll,
-  onView,
-}: {
-  payroll: PayrollEmployee[];
-  onView: (employee: PayrollEmployee) => void;
-}) {
-  return (
-    <div>
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-sm font-semibold text-[var(--color-text)]">
-            Employee Payslips
-          </h3>
-
-          <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-            Select an employee to preview.
-          </p>
-        </div>
-
-        <Button variant="secondary">
-          <Download size={15} />
-          Export All
-        </Button>
-      </div>
-
-      <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-        {payroll.map((employee) => (
-          <button
-            key={employee.id}
-            type="button"
-            onClick={() => onView(employee)}
-            className="flex items-center gap-3 rounded-xl border border-[var(--color-border)] p-4 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
-          >
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-xs font-bold text-[var(--color-brand)]">
-              {getInitials(employee.name)}
-            </div>
-
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-medium text-[var(--color-text)]">
-                {employee.name}
-              </p>
-
-              <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">
-                {employee.employeeNumber}
-              </p>
-            </div>
-
-            <Eye
-              size={15}
-              className="text-[var(--color-text-muted)]"
-            />
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/* =========================================================
-   PAYROLL HISTORY
-========================================================= */
-
-function PayrollHistory({
-  history,
-}: {
-  history: PayrollHistoryRecord[];
-}) {
-  return (
-    <div>
-      <div>
-        <h3 className="text-sm font-semibold text-[var(--color-text)]">
-          Payroll History
-        </h3>
-
-        <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-          Previous periods and their totals.
-        </p>
-      </div>
-
-      <div className="mt-5 space-y-3">
-        {history.map((record) => (
-          <div
-            key={record.id}
-            className="flex flex-col gap-4 rounded-xl border border-[var(--color-border)] p-4 lg:flex-row lg:items-center lg:justify-between"
-          >
-            <div>
-              <div className="flex items-center gap-2">
-                <p className="text-sm font-medium text-[var(--color-text)]">
-                  {record.period}
-                </p>
-
-                <PayrollStatusBadge status={record.status} />
-              </div>
-
-              <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                {record.employeeCount} employees · Processed{" "}
-                {record.processedDate}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-3 gap-6">
-              <HistoryValue
-                label="Gross"
-                value={formatCurrency(record.gross)}
-              />
-
-              <HistoryValue
-                label="Deductions"
-                value={formatCurrency(record.deductions)}
-              />
-
-              <HistoryValue
-                label="Net"
-                value={formatCurrency(record.net)}
-              />
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function HistoryValue({
-  label,
-  value,
-}: {
-  label: string;
-  value: string;
-}) {
-  return (
-    <div>
-      <p className="text-[9px] uppercase tracking-[0.12em] text-[var(--color-text-muted)]">
-        {label}
-      </p>
-
-      <p className="mt-1 text-xs font-semibold text-[var(--color-text)]">
-        {value}
-      </p>
-    </div>
-  );
-}
-
-/* =========================================================
-   REGISTER EMPLOYEES MODAL
-
-   Individual + bulk selection
-   Search
-   Department filter
-   Select all
-========================================================= */
-
-function RegisterEmployeesModal({
-  employees,
-  registeredIds,
-  onClose,
-  onRegister,
-  onUnregister,
-}: {
-  employees: Employee[];
-  registeredIds: string[];
-  onClose: () => void;
-  onRegister: (ids: string[]) => void;
-  onUnregister: (id: string) => void;
-}) {
-  const [search, setSearch] = useState("");
-  const [department, setDepartment] = useState("All");
-  const [selected, setSelected] = useState<string[]>(
-    registeredIds,
-  );
-
-  const departments = useMemo(
-    () => [
-      "All",
-      ...Array.from(
-        new Set(employees.map((employee) => employee.department)),
-      ),
-    ],
-    [employees],
-  );
-
-  const filtered = useMemo(() => {
-    const query = search.toLowerCase().trim();
-
-    return employees.filter((employee) => {
-      const matchesSearch =
-        !query ||
-        employee.name.toLowerCase().includes(query) ||
-        employee.employeeNumber
-          .toLowerCase()
-          .includes(query) ||
-        employee.position.toLowerCase().includes(query);
-
-      const matchesDepartment =
-        department === "All" ||
-        employee.department === department;
-
-      return matchesSearch && matchesDepartment;
-    });
-  }, [employees, search, department]);
-
-  const toggleEmployee = (id: string) => {
-    setSelected((current) =>
-      current.includes(id)
-        ? current.filter((employeeId) => employeeId !== id)
-        : [...current, id],
-    );
-  };
-
-  const toggleAllVisible = () => {
-    const visibleIds = filtered.map(
-      (employee) => employee.id,
-    );
-
-    const allSelected = visibleIds.every((id) =>
-      selected.includes(id),
-    );
-
-    if (allSelected) {
-      setSelected((current) =>
-        current.filter((id) => !visibleIds.includes(id)),
-      );
-    } else {
-      setSelected((current) =>
-        Array.from(new Set([...current, ...visibleIds])),
-      );
-    }
-  };
+function RunStatusBadge({ status }: { status: PayrollRunStatus }) {
+  const cls =
+    status === "Paid"
+      ? "bg-[var(--color-success)]/10 text-[var(--color-success)]"
+      : status === "Approved"
+        ? "bg-[var(--color-brand-soft)] text-[var(--color-brand)]"
+        : status === "Voided"
+          ? "bg-[var(--color-surface-hover)] text-[var(--color-text-muted)]"
+          : "bg-[var(--color-warning)]/15 text-[var(--color-warning)]";
 
   return (
-    <ModalShell
-      title="Register Employees for Payroll"
-      onClose={onClose}
-      maxWidth="max-w-4xl"
-    >
-      <div className="space-y-5">
-        <div className="rounded-xl border border-[var(--color-brand)]/30 bg-[var(--color-brand-soft)] p-4">
-          <div className="flex gap-3">
-            <UserCheck
-              size={19}
-              className="mt-0.5 shrink-0 text-[var(--color-brand)]"
-            />
-
-            <div>
-              <p className="text-sm font-medium text-[var(--color-text)]">
-                Choose who undergoes payroll
-              </p>
-
-              <p className="mt-1 text-xs leading-5 text-[var(--color-text-secondary)]">
-                Registration alone doesn't add someone to payroll.
-                Select employees for this period below.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        {/* Search + Filter */}
-        <div className="flex flex-col gap-3 md:flex-row">
-          <div className="relative flex-1">
-            <Search
-              size={16}
-              className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
-            />
-
-            <Input
-              value={search}
-              onChange={(event) =>
-                setSearch(event.target.value)
-              }
-              placeholder="Search employee, number or position..."
-              className="pl-10"
-            />
-          </div>
-
-          <div className="relative md:w-56">
-            <select
-              value={department}
-              onChange={(event) =>
-                setDepartment(event.target.value)
-              }
-              className="h-10 w-full appearance-none rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] px-3 pr-9 text-xs text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
-            >
-              {departments.map((item) => (
-                <option key={item}>{item}</option>
-              ))}
-            </select>
-
-            <ChevronDown
-              size={14}
-              className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
-            />
-          </div>
-        </div>
-
-        {/* Selection bar */}
-        <div className="flex items-center justify-between rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={toggleAllVisible}
-              className={`flex h-5 w-5 items-center justify-center rounded border ${
-                filtered.length > 0 &&
-                filtered.every((employee) =>
-                  selected.includes(employee.id),
-                )
-                  ? "border-[var(--color-brand)] bg-[var(--color-brand)] text-[var(--color-bg)]"
-                  : "border-[var(--color-border-strong)]"
-              }`}
-            >
-              {filtered.length > 0 &&
-                filtered.every((employee) =>
-                  selected.includes(employee.id),
-                ) && <Check size={13} />}
-            </button>
-
-            <span className="text-xs text-[var(--color-text-secondary)]">
-              Select all visible
-            </span>
-          </div>
-
-          <span className="text-xs font-medium text-[var(--color-brand)]">
-            {selected.length} selected
-          </span>
-        </div>
-
-        {/* Employee selection */}
-        <div className="max-h-[430px] overflow-y-auto rounded-xl border border-[var(--color-border)]">
-          {filtered.map((employee) => {
-            const isSelected = selected.includes(employee.id);
-            const isRegistered =
-              registeredIds.includes(employee.id);
-
-            return (
-              <div
-                key={employee.id}
-                className="flex items-center gap-4 border-b border-[var(--color-border)] px-4 py-4 last:border-b-0 hover:bg-[var(--color-surface-hover)]"
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    toggleEmployee(employee.id)
-                  }
-                  className={`flex h-5 w-5 shrink-0 items-center justify-center rounded border ${
-                    isSelected
-                      ? "border-[var(--color-brand)] bg-[var(--color-brand)] text-[var(--color-bg)]"
-                      : "border-[var(--color-border-strong)]"
-                  }`}
-                >
-                  {isSelected && <Check size={13} />}
-                </button>
-
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-[10px] font-bold text-[var(--color-brand)]">
-                  {getInitials(employee.name)}
-                </div>
-
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-medium text-[var(--color-text)]">
-                    {employee.name}
-                  </p>
-
-                  <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-                    {employee.employeeNumber} ·{" "}
-                    {employee.department} ·{" "}
-                    {employee.position}
-                  </p>
-                </div>
-
-                <div className="hidden text-right sm:block">
-                  <p className="text-xs font-medium text-[var(--color-text-secondary)]">
-                    {formatCurrency(employee.basicSalary)}
-                  </p>
-
-                  <p className="mt-0.5 text-[9px] uppercase tracking-[0.12em] text-[var(--color-text-muted)]">
-                    Basic Salary
-                  </p>
-                </div>
-
-                {isRegistered && (
-                  <span className="rounded-full bg-[var(--color-success)]/10 px-2 py-1 text-[9px] font-medium text-[var(--color-success)]">
-                    Registered
-                  </span>
-                )}
-
-                {isRegistered && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onUnregister(employee.id)
-                    }
-                    className="rounded-md p-1.5 text-[var(--color-text-muted)] hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger)]"
-                    title="Remove from payroll"
-                  >
-                    <X size={14} />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-
-          {filtered.length === 0 && (
-            <div className="p-12 text-center">
-              <Search
-                size={20}
-                className="mx-auto text-[var(--color-text-muted)]"
-              />
-
-              <p className="mt-3 text-sm text-[var(--color-text)]">
-                No employees found
-              </p>
-
-              <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                Try another search or department.
-              </p>
-            </div>
-          )}
-        </div>
-
-        <div className="flex items-center justify-between border-t border-[var(--color-border)] pt-5">
-          <p className="text-xs text-[var(--color-text-muted)]">
-            {selected.length} employees will be included.
-          </p>
-
-          <div className="flex gap-3">
-            <Button
-              variant="secondary"
-              onClick={onClose}
-            >
-              Cancel
-            </Button>
-
-            <Button
-              onClick={() => onRegister(selected)}
-            >
-              <UserCheck size={15} />
-              Register Selected
-            </Button>
-          </div>
-        </div>
-      </div>
-    </ModalShell>
-  );
-}
-
-/* =========================================================
-   RUN PAYROLL MODAL
-========================================================= */
-
-function RunPayrollModal({
-  period,
-  employeeCount,
-  gross,
-  deductions,
-  net,
-  onClose,
-  onRun,
-}: {
-  period: string;
-  employeeCount: number;
-  gross: number;
-  deductions: number;
-  net: number;
-  onClose: () => void;
-  onRun: () => void;
-}) {
-  return (
-    <ModalShell
-      title="Process Payroll"
-      onClose={onClose}
-    >
-      <div className="space-y-6">
-        <div className="rounded-xl border border-[var(--color-brand)]/30 bg-[var(--color-brand-soft)] p-4">
-          <div className="flex gap-3">
-            <AlertCircle
-              size={18}
-              className="mt-0.5 shrink-0 text-[var(--color-brand)]"
-            />
-
-            <div>
-              <p className="text-sm font-medium text-[var(--color-text)]">
-                Process {period}
-              </p>
-
-              <p className="mt-1 text-xs leading-5 text-[var(--color-text-secondary)]">
-                Calculations run for{" "}
-                <strong className="text-[var(--color-text)]">
-                  {employeeCount}
-                </strong>{" "}
-                registered employees.
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid gap-3 sm:grid-cols-3">
-          <ProcessValue
-            label="Gross"
-            value={formatCurrency(gross)}
-          />
-
-          <ProcessValue
-            label="Deductions"
-            value={formatCurrency(deductions)}
-          />
-
-          <ProcessValue
-            label="Net Pay"
-            value={formatCurrency(net)}
-            highlighted
-          />
-        </div>
-
-        <div className="space-y-2">
-          <PayrollCheck label="Employee payroll registration" />
-          <PayrollCheck label="Basic salaries" />
-          <PayrollCheck label="Allowances" />
-          <PayrollCheck label="Deductions" />
-          <PayrollCheck label="Overtime" />
-          <PayrollCheck label="Payroll calculations" />
-        </div>
-
-        <div className="flex justify-end gap-3 border-t border-[var(--color-border)] pt-5">
-          <Button
-            variant="secondary"
-            onClick={onClose}
-          >
-            Cancel
-          </Button>
-
-          <Button onClick={onRun}>
-            <Play size={15} />
-            Process Payroll
-          </Button>
-        </div>
-      </div>
-    </ModalShell>
-  );
-}
-
-function ProcessValue({
-  label,
-  value,
-  highlighted = false,
-}: {
-  label: string;
-  value: string;
-  highlighted?: boolean;
-}) {
-  return (
-    <div
-      className={`rounded-lg border p-4 ${
-        highlighted
-          ? "border-[var(--color-brand)]/30 bg-[var(--color-brand-soft)]"
-          : "border-[var(--color-border)] bg-[var(--color-bg)]"
-      }`}
-    >
-      <p className="text-[9px] uppercase tracking-[0.13em] text-[var(--color-text-muted)]">
-        {label}
-      </p>
-
-      <p className="mt-2 text-sm font-semibold text-[var(--color-text)]">
-        {value}
-      </p>
-    </div>
-  );
-}
-
-/* =========================================================
-   PERIOD MODAL
-========================================================= */
-
-function PeriodModal({
-  period,
-  onClose,
-  onChange,
-}: {
-  period: string;
-  onClose: () => void;
-  onChange: (value: string) => void;
-}) {
-  const periods = [
-    "September 2026",
-    "August 2026",
-    "July 2026",
-    "June 2026",
-    "May 2026",
-  ];
-
-  return (
-    <ModalShell
-      title="Payroll Period"
-      onClose={onClose}
-    >
-      <div className="space-y-5">
-        <p className="text-xs text-[var(--color-text-secondary)]">
-          Select the period to view or process.
-        </p>
-
-        <div className="space-y-2">
-          {periods.map((item) => (
-            <button
-              key={item}
-              type="button"
-              onClick={() => onChange(item)}
-              className={`flex w-full items-center justify-between rounded-lg border px-4 py-3 text-left transition-colors ${
-                item === period
-                  ? "border-[var(--color-brand)]/40 bg-[var(--color-brand-soft)]"
-                  : "border-[var(--color-border)] hover:bg-[var(--color-surface-hover)]"
-              }`}
-            >
-              <span className="text-sm text-[var(--color-text)]">
-                {item}
-              </span>
-
-              {item === period && (
-                <Check
-                  size={16}
-                  className="text-[var(--color-brand)]"
-                />
-              )}
-            </button>
-          ))}
-        </div>
-      </div>
-    </ModalShell>
-  );
-}
-
-/* =========================================================
-   COMPONENT MODAL
-========================================================= */
-
-function ComponentModal({
-  type,
-  onClose,
-}: {
-  type: "allowance" | "deduction" | "overtime";
-  onClose: () => void;
-}) {
-  const titles = {
-    allowance: "Manage Allowance",
-    deduction: "Manage Deduction",
-    overtime: "Manage Overtime",
-  };
-
-  const descriptions = {
-    allowance: "Add an allowance to an employee's payroll.",
-    deduction: "Add a deduction to an employee's payroll.",
-    overtime: "Record overtime hours for an employee.",
-  };
-
-  return (
-    <ModalShell
-      title={titles[type]}
-      onClose={onClose}
-    >
-      <div className="space-y-5">
-        <div>
-          <p className="text-xs leading-5 text-[var(--color-text-secondary)]">
-            {descriptions[type]}
-          </p>
-        </div>
-
-        <label className="space-y-2">
-          <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--color-text-muted)]">
-            Employee
-          </span>
-
-          <select className="h-10 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] px-3 text-xs text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]">
-            {employeeDirectory
-              .filter((employee) =>
-                initialRegisteredEmployees.includes(employee.id),
-              )
-              .map((employee) => (
-                <option key={employee.id}>
-                  {employee.employeeNumber} ·{" "}
-                  {employee.name}
-                </option>
-              ))}
-          </select>
-        </label>
-
-        {type === "overtime" ? (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="space-y-2">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--color-text-muted)]">
-                Hours
-              </span>
-
-              <input
-                type="number"
-                min="0"
-                className="h-10 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
-                placeholder="0"
-              />
-            </label>
-
-            <label className="space-y-2">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--color-text-muted)]">
-                Amount
-              </span>
-
-              <input
-                type="number"
-                min="0"
-                className="h-10 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
-                placeholder="0"
-              />
-            </label>
-          </div>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <label className="space-y-2">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--color-text-muted)]">
-                Type
-              </span>
-
-              <select className="h-10 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] px-3 text-xs text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]">
-                <option>
-                  {type === "allowance"
-                    ? "Housing Allowance"
-                    : "PAYE"}
-                </option>
-                <option>
-                  {type === "allowance"
-                    ? "Transport Allowance"
-                    : "Pension"}
-                </option>
-                <option>
-                  {type === "allowance"
-                    ? "Other Allowance"
-                    : "Other Deduction"}
-                </option>
-              </select>
-            </label>
-
-            <label className="space-y-2">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-[var(--color-text-muted)]">
-                Amount
-              </span>
-
-              <input
-                type="number"
-                min="0"
-                className="h-10 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
-                placeholder="0"
-              />
-            </label>
-          </div>
-        )}
-
-        <div className="flex justify-end gap-3 border-t border-[var(--color-border)] pt-5">
-          <Button
-            variant="secondary"
-            onClick={onClose}
-          >
-            Cancel
-          </Button>
-
-          <Button onClick={onClose}>
-            <Check size={15} />
-            Save
-          </Button>
-        </div>
-      </div>
-    </ModalShell>
-  );
-}
-
-/* =========================================================
-   PAYSLIP MODAL
-========================================================= */
-
-function PayslipModal({
-  employee,
-  period,
-  onClose,
-}: {
-  employee: PayrollEmployee;
-  period: string;
-  onClose: () => void;
-}) {
-  const gross = getGrossSalary(employee);
-  const deductions = getDeductions(employee);
-  const net = getNetSalary(employee);
-
-  return (
-    <ModalShell
-      title="Employee Payslip"
-      onClose={onClose}
-    >
-      <div className="space-y-6">
-        <div className="flex items-center gap-4">
-          <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--color-brand-soft)] text-sm font-bold text-[var(--color-brand)]">
-            {getInitials(employee.name)}
-          </div>
-
-          <div>
-            <h3 className="text-sm font-semibold text-[var(--color-text)]">
-              {employee.name}
-            </h3>
-
-            <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-              {employee.employeeNumber} · {period}
-            </p>
-          </div>
-
-          <div className="ml-auto">
-            <PayrollStatusBadge
-              status={employee.status}
-            />
-          </div>
-        </div>
-
-        <PayrollSection title="Earnings">
-          <PayrollLine
-            label="Basic Salary"
-            value={formatCurrency(employee.basicSalary)}
-          />
-
-          <PayrollLine
-            label="Housing Allowance"
-            value={formatCurrency(
-              employee.allowances.housing,
-            )}
-          />
-
-          <PayrollLine
-            label="Transport Allowance"
-            value={formatCurrency(
-              employee.allowances.transport,
-            )}
-          />
-
-          <PayrollLine
-            label="Other Allowances"
-            value={formatCurrency(
-              employee.allowances.other,
-            )}
-          />
-
-          <PayrollLine
-            label="Overtime"
-            value={formatCurrency(employee.overtimeAmount)}
-          />
-
-          <div className="mt-3 border-t border-[var(--color-border)] pt-3">
-            <PayrollLine
-              label="Gross Salary"
-              value={formatCurrency(gross)}
-              strong
-            />
-          </div>
-        </PayrollSection>
-
-        <PayrollSection title="Deductions">
-          <PayrollLine
-            label="PAYE"
-            value={formatCurrency(employee.deductions.paye)}
-          />
-
-          <PayrollLine
-            label="Pension"
-            value={formatCurrency(
-              employee.deductions.pension,
-            )}
-          />
-
-          <PayrollLine
-            label="Health"
-            value={formatCurrency(
-              employee.deductions.health,
-            )}
-          />
-
-          <PayrollLine
-            label="Other Deductions"
-            value={formatCurrency(
-              employee.deductions.other,
-            )}
-          />
-
-          <div className="mt-3 border-t border-[var(--color-border)] pt-3">
-            <PayrollLine
-              label="Total Deductions"
-              value={formatCurrency(deductions)}
-              strong
-            />
-          </div>
-        </PayrollSection>
-
-        <div className="rounded-xl border border-[var(--color-brand)]/30 bg-[var(--color-brand-soft)] p-4">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-[var(--color-brand)]">
-                Net Pay
-              </p>
-
-              <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-                Employee take-home pay
-              </p>
-            </div>
-
-            <p className="text-xl font-bold text-[var(--color-text)]">
-              {formatCurrency(net)}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex justify-end gap-3 border-t border-[var(--color-border)] pt-5">
-          <Button
-            variant="secondary"
-            onClick={onClose}
-          >
-            Close
-          </Button>
-
-          <Button>
-            <Download size={15} />
-            Export Payslip
-          </Button>
-        </div>
-      </div>
-    </ModalShell>
-  );
-}
-
-/* =========================================================
-   PAYROLL SECTION
-========================================================= */
-
-function PayrollSection({
-  title,
-  children,
-}: {
-  title: string;
-  children: ReactNode;
-}) {
-  return (
-    <div>
-      <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.15em] text-[var(--color-text-muted)]">
-        {title}
-      </p>
-
-      <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
-        {children}
-      </div>
-    </div>
-  );
-}
-
-/* =========================================================
-   PAYROLL LINE
-========================================================= */
-
-function PayrollLine({
-  label,
-  value,
-  strong = false,
-}: {
-  label: string;
-  value: string;
-  strong?: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between py-1.5">
-      <span
-        className={
-          strong
-            ? "text-xs font-semibold text-[var(--color-text)]"
-            : "text-xs text-[var(--color-text-secondary)]"
-        }
-      >
-        {label}
-      </span>
-
-      <span
-        className={
-          strong
-            ? "text-sm font-semibold text-[var(--color-text)]"
-            : "text-xs font-medium text-[var(--color-text)]"
-        }
-      >
-        {value}
-      </span>
-    </div>
-  );
-}
-
-/* =========================================================
-   PAYROLL STATUS
-========================================================= */
-
-function PayrollStatusBadge({
-  status,
-}: {
-  status:
-    | PayrollStatus
-    | PayrollHistoryRecord["status"];
-}) {
-  const styles: Record<string, string> = {
-    Draft:
-      "border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-secondary)]",
-
-    Processing:
-      "bg-[var(--color-warning)]/10 text-[var(--color-warning)]",
-
-    Processed:
-      "bg-[var(--color-success)]/10 text-[var(--color-success)]",
-
-    Paid:
-      "bg-[var(--color-brand-soft)] text-[var(--color-brand)]",
-  };
-
-  return (
-    <span
-      className={`inline-flex rounded-full px-2.5 py-1 text-[10px] font-medium ${styles[status]}`}
-    >
+    <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${cls}`}>
       {status}
     </span>
-  );
-}
-
-/* =========================================================
-   PAYROLL CHECK
-========================================================= */
-
-function PayrollCheck({
-  label,
-}: {
-  label: string;
-}) {
-  return (
-    <div className="flex items-center gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-2.5">
-      <div className="flex h-6 w-6 items-center justify-center rounded-full bg-[var(--color-success)]/10 text-[var(--color-success)]">
-        <Check size={13} />
-      </div>
-
-      <span className="text-xs text-[var(--color-text-secondary)]">
-        {label}
-      </span>
-    </div>
-  );
-}
-
-/* =========================================================
-   MODAL SHELL
-========================================================= */
-
-function ModalShell({
-  title,
-  children,
-  onClose,
-  maxWidth = "max-w-2xl",
-}: {
-  title: string;
-  children: ReactNode;
-  onClose: () => void;
-  maxWidth?: string;
-}) {
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div
-        className={`max-h-[92vh] w-full ${maxWidth} overflow-y-auto rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] shadow-2xl`}
-      >
-        <div className="sticky top-0 z-10 flex items-center justify-between border-b border-[var(--color-border)] bg-[var(--color-surface-raised)] px-6 py-4">
-          <h2 className="text-sm font-semibold text-[var(--color-text)]">
-            {title}
-          </h2>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
-            aria-label="Close"
-          >
-            <X size={17} />
-          </button>
-        </div>
-
-        <div className="p-6">
-          {children}
-        </div>
-      </div>
-    </div>
   );
 }

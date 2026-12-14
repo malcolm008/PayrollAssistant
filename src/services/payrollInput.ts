@@ -1,4 +1,10 @@
 import { supabase } from "../lib/supabase";
+import {
+  fetchAttendanceLogsForEmployeeRange,
+  fetchDeviceSummaryRange,
+  type AttendanceStatus,
+} from "./attendance";
+import type { Holiday } from "./timeSettings";
 import type {
   AttendanceInputSource,
   BankAccountType,
@@ -350,101 +356,129 @@ export interface IntegratedAttendanceSummary {
   note: string;
 }
 
-interface AttendanceApiRecord {
-  employeeNumber: string;
-  hoursWorked: number;
-  overtime: number;
-  status: "Present" | "Absent" | "Late" | "Leave" | "Half Day";
+function isDateHoliday(isoDate: string, holidays: Holiday[]): boolean {
+  const mmdd = isoDate.slice(5);
+  return holidays.some((h) => {
+    const hd = String(h.date ?? "").trim().slice(0, 10);
+    return hd === isoDate || (Boolean(h.repeatsYearly) && hd.slice(5) === mmdd);
+  });
 }
 
 /**
- * Attempt to pull attendance analysis from the integrated Attendance API
- * (if running). Falls back gracefully so the payroll officer can enter
- * attendance figures manually whenever the device/server isn't online.
+ * Pull attendance analysis for the selected payroll period from both
+ * Supabase attendance_logs and the live Wokwi/RFID Attendance API.
+ * Falls back gracefully so the payroll officer can enter values manually.
  */
-export async function fetchAttendanceAnalysisForEmployee(
-  employeeNumber: string,
-  date?: string,
-): Promise<
+export async function fetchAttendanceAnalysisForEmployee(params: {
+  companyId: string;
+  employeeId: string;
+  employeeNumber: string;
+  fromDate?: string;
+  toDate?: string;
+  holidays?: Holiday[];
+}): Promise<
   | { ok: true; summary: IntegratedAttendanceSummary }
   | { ok: false; error: string }
 > {
-  const baseUrl =
-    (import.meta.env.VITE_ATTENDANCE_API_URL as string | undefined) ??
-    "http://localhost:4000";
+  const today = new Date().toISOString().slice(0, 10);
+  const fromDate = params.fromDate || today;
+  const toDate = params.toDate || today;
+  const holidays = params.holidays ?? [];
 
-  try {
-    const query = date ? `?date=${encodeURIComponent(date)}` : "";
-    const response = await fetch(`${baseUrl}/api/attendance${query}`, {
-      signal: AbortSignal.timeout(3000),
+  const [dbLogs, deviceLogs] = await Promise.all([
+    fetchAttendanceLogsForEmployeeRange(
+      params.companyId,
+      params.employeeId,
+      fromDate,
+      toDate,
+    ).catch(() => []),
+    fetchDeviceSummaryRange(params.employeeNumber, fromDate, toDate),
+  ]);
+
+  const byDate = new Map<
+    string,
+    { hoursWorked: number; overtime: number; status: AttendanceStatus }
+  >();
+
+  for (const log of dbLogs) {
+    byDate.set(log.attendanceDate, {
+      hoursWorked: Number(log.hoursWorked || 0),
+      overtime:    Number(log.overtime || 0),
+      status:      log.status,
     });
+  }
 
-    if (!response.ok) {
-      return {
-        ok: false,
-        error: `Attendance service responded with status ${response.status}.`,
-      };
+  if (deviceLogs) {
+    for (const d of deviceLogs) {
+      if (d.status === "Absent" && d.checkIn === "-") continue;
+      byDate.set(d.date, {
+        hoursWorked: Number(d.hoursWorked || 0),
+        overtime:    Number(d.overtime || 0),
+        status:      d.status,
+      });
     }
+  }
 
-    const payload = (await response.json()) as {
-      date?: string;
-      records?: AttendanceApiRecord[];
-    };
-
-    const matches = (payload.records ?? []).filter(
-      (record) =>
-        record.employeeNumber.toLowerCase() === employeeNumber.toLowerCase(),
-    );
-
-    if (matches.length === 0) {
-      return {
-        ok: false,
-        error: `No attendance records found for ${employeeNumber} on ${payload.date ?? "selected date"}. You can enter values manually.`,
-      };
-    }
-
-    let daysWorked = 0;
-    let daysAbsent = 0;
-    let daysLate = 0;
-    let leaveDays = 0;
-    let totalHours = 0;
-    let normalOvertimeHours = 0;
-
-    for (const rec of matches) {
-      if (rec.status === "Present" || rec.status === "Half Day") {
-        daysWorked += 1;
-      } else if (rec.status === "Late") {
-        daysWorked += 1;
-        daysLate += 1;
-      } else if (rec.status === "Absent") {
-        daysAbsent += 1;
-      } else if (rec.status === "Leave") {
-        leaveDays += 1;
-      }
-      totalHours += Number(rec.hoursWorked || 0);
-      normalOvertimeHours += Number(rec.overtime || 0);
-    }
-
-    const regularHours = Math.max(0, totalHours - normalOvertimeHours);
-
-    return {
-      ok: true,
-      summary: {
-        daysWorked,
-        daysAbsent,
-        daysLate,
-        leaveDays,
-        regularHours: Math.round(regularHours * 10) / 10,
-        normalOvertimeHours: Math.round(normalOvertimeHours * 10) / 10,
-        holidayOvertimeHours: 0,
-        note: `Synced from integrated attendance register (${payload.date ?? "latest"}).`,
-      },
-    };
-  } catch {
+  if (byDate.size === 0) {
     return {
       ok: false,
       error:
-        "Integrated attendance server is not reachable. Switch to manual input or enter values below.",
+        deviceLogs === null
+          ? "Attendance API is offline and no saved attendance logs exist for this period. Enter values manually."
+          : `No attendance records found for ${params.employeeNumber} between ${fromDate} and ${toDate}. Enter values manually.`,
     };
   }
+
+  let daysWorked = 0;
+  let daysAbsent = 0;
+  let daysLate = 0;
+  let leaveDays = 0;
+  let totalHours = 0;
+  let normalOvertimeHours = 0;
+  let holidayOvertimeHours = 0;
+
+  for (const [isoDate, rec] of byDate.entries()) {
+    if (rec.status === "Present" || rec.status === "Half Day") {
+      daysWorked += 1;
+    } else if (rec.status === "Late") {
+      daysWorked += 1;
+      daysLate += 1;
+    } else if (rec.status === "Absent") {
+      daysAbsent += 1;
+    } else if (rec.status === "Leave") {
+      leaveDays += 1;
+    }
+
+    const hrs = Number(rec.hoursWorked || 0);
+    const ot = Number(rec.overtime || 0);
+    totalHours += hrs;
+
+    if (isDateHoliday(isoDate, holidays)) {
+      // Hours/overtime worked on a holiday count as holiday overtime
+      holidayOvertimeHours += ot > 0 ? ot : hrs;
+    } else {
+      normalOvertimeHours += ot;
+    }
+  }
+
+  const regularHours = Math.max(
+    0,
+    totalHours - normalOvertimeHours - holidayOvertimeHours,
+  );
+
+  return {
+    ok: true,
+    summary: {
+      daysWorked,
+      daysAbsent,
+      daysLate,
+      leaveDays,
+      regularHours: Math.round(regularHours * 10) / 10,
+      normalOvertimeHours: Math.round(normalOvertimeHours * 10) / 10,
+      holidayOvertimeHours: Math.round(holidayOvertimeHours * 10) / 10,
+      note: `Synced ${byDate.size} day(s) (${fromDate} to ${toDate})${
+        deviceLogs !== null ? " via live RFID API + Attendance logs" : " via Attendance logs"
+      }.`,
+    },
+  };
 }

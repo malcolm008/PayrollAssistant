@@ -2,25 +2,37 @@ import { defaultBands } from "../data/taxBand";
 import type { TimeSettings } from "../hooks/useTimeSettings";
 import type { PayrollVariable } from "../services/payrollVariables";
 import type { CompanyBankAccount } from "../services/financeSetup";
-import type { AdvanceRecord } from "./advance";
-import type { Employee } from "./employees";
-import type { SalaryIncrementBatch } from "./increment";
-import type { CalendarDay } from "./leave";
-import type { PaymentMethod } from "./paymentMethod";
-import type { PaymentVariable } from "./paymentVariables";
+import type { AdvanceRecord } from "../types/advance";
+import type { Employee } from "../types/employees";
+import type { SalaryIncrementBatch } from "../types/increment";
+import type { CalendarDay } from "../types/leave";
+import type { PaymentMethod } from "../types/paymentMethod";
+import type { PaymentVariable } from "../types/paymentVariables";
 import type {
   CalculatedLineItem,
   CalculatedPayrollEmployee,
   CompanyStatutorySettings,
   PayrollTotalsSummary,
-} from "./payrollCalculation";
+} from "../types/payrollCalculation";
 import type {
   EmployeePayrollProfile,
   EmployeePeriodPayrollInput,
-} from "./payrollInput";
-import type { PayrollPeriod } from "./payrollPeriod";
-import type { PayrollRegistrationRecord } from "./payrollRegistration";
-import type { TaxBand } from "./taxBand";
+} from "../types/payrollInput";
+import type { PayrollPeriod } from "../types/payrollPeriod";
+import type { PayrollRegistrationRecord } from "../types/payrollRegistration";
+import type { TaxBand } from "../types/taxBand";
+
+export function formatMoney(value: number, currency = "TZS") {
+  try {
+    return new Intl.NumberFormat("en-TZ", {
+      style: "currency",
+      currency,
+      maximumFractionDigits: 0,
+    }).format(value || 0);
+  } catch {
+    return `${currency} ${Math.round(value || 0).toLocaleString()}`;
+  }
+}
 
 export function round2(value: number): number {
   return Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100;
