@@ -99,6 +99,14 @@ export function EmployeeProvider({ children }: { children: ReactNode }) {
     [activeEmployees],
   );
 
+  const refreshEmployees = useCallback(async () => {
+    if (!companyId) return;
+    const rows = await fetchEmployees(companyId);
+    setEmployees(rows);
+    setLoadedCompanyId(companyId);
+    setError("");
+  }, [companyId]);
+
   const value = useMemo(
     () => ({
       employees: activeEmployees,
@@ -108,6 +116,7 @@ export function EmployeeProvider({ children }: { children: ReactNode }) {
       updateEmployee,
       getEmployee,
       deleteEmployee,
+      refreshEmployees,
     }),
     [
       activeEmployees,
@@ -117,6 +126,7 @@ export function EmployeeProvider({ children }: { children: ReactNode }) {
       updateEmployee,
       getEmployee,
       deleteEmployee,
+      refreshEmployees,
     ],
   );
 

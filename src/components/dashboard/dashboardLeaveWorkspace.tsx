@@ -177,7 +177,7 @@ function calculateWorkingDays(
    MAIN COMPONENT
 ========================================================= */
 
-export default function LeaveOperations({ companyId }: { companyId: string | null }) {
+export default function DashboardLeaveWorkspace({ companyId }: { companyId: string | null }) {
   const { user } = useAuth();
   const { employees } = useEmployees();
   const { leaveTypes } = useLeaveTypes();
@@ -334,6 +334,7 @@ export default function LeaveOperations({ companyId }: { companyId: string | nul
             />
           ))}
         </div>
+        <br></br>
       </section>
 
       {openOperation === "calendar" && (

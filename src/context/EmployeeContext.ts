@@ -9,6 +9,7 @@ export interface EmployeeContextValue {
   updateEmployee: (employee: Employee) => Promise<Employee>;
   deleteEmployee: (employeeId: string) => Promise<void>;
   getEmployee: (employeeId: string) => Employee | undefined;
+  refreshEmployees: () => Promise<void>;
 }
 
 export const EmployeeContext = createContext<EmployeeContextValue | undefined>(

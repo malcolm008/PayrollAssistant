@@ -17,11 +17,14 @@ import {
   UserRoundX,
   ShieldCheck,
 } from "lucide-react";
-import { useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { GlobalIncrementModal, type IncrementEmployee } from "../features/modals/GlobalincrementModal";
+import {
+  GlobalIncrementModal,
+  type IncrementEmployee,
+} from "../features/modals/GlobalincrementModal";
 import { IndividualIncrementModal } from "../features/modals/IndividualincrementModal";
-import { DashboardLeaveWorkspace } from "../components/dashboard/dashboardLeaveWorkspace";
+import DashboardLeaveWorkspace from "../components/dashboard/dashboardLeaveWorkspace";
 import { PensionReceiptsModal } from "../features/modals/PensionReceiptsModal";
 import { PayslipBroadcastModal } from "../features/modals/PayslipBroadcastModal";
 import { IncomeTaxParametersModal } from "../components/dashboard/incomeTaxParametersModal";
@@ -39,15 +42,26 @@ import { CompanyConfigurationModal } from "../components/dashboard/companyConfig
 import { TimeSettingsModal } from "../components/dashboard/TimeSettingsModal";
 import { TerminalBenefitsModal } from "../components/dashboard/TerminalBenefitsModal";
 import { useAuth } from "../hooks/useAuth";
+import { useEmployees } from "../hooks/useEmployees";
 import { usePayrollPeriod } from "../hooks/usePayrollPeriod";
-import { isSystemAdmin } from "../lib/permissions";
-
-const incrementEmployees: IncrementEmployee[] = [
-  { id: "EMP-0001", name: "John Mwangi", department: "Finance", status: "Active", basicSalary: 1500000 },
-  { id: "EMP-0002", name: "Sarah Johnson", department: "Human Resources", status: "Active", basicSalary: 2200000 },
-  { id: "EMP-0003", name: "Michael Smith", department: "Information Technology", status: "Active", basicSalary: 2800000 },
-  { id: "EMP-0004", name: "Amina Hassan", department: "Administration", status: "Active", basicSalary: 1200000 },
-];
+import {
+  canApproveTask,
+  hasModuleAccess,
+  isSystemAdmin,
+} from "../lib/permissions";
+import {
+  approveSalaryIncrementBatch,
+  fetchEmployeeBasicSalaryMap,
+  fetchSalaryIncrementBatches,
+  rejectSalaryIncrementBatch,
+  submitSalaryIncrementBatch,
+} from "../services/increments";
+import type {
+  SalaryIncrementBatch,
+  SubmitGlobalIncrementPayload,
+  SubmitIndividualIncrementPayload,
+} from "../types/increment";
+import type { BroadcastEmployee } from "../types/payslipBroadcast";
 
 interface OperationTileProps {
   title: string;
@@ -132,6 +146,24 @@ function SectionHeader({ title, count, action }: SectionHeaderProps) {
 export function DashboardPage() {
   const { user } = useAuth();
   const canAdmin = isSystemAdmin(user);
+  const canManageIncrements =
+    canAdmin || hasModuleAccess(user, "increments", 2);
+  const canApproveIncrements = canApproveTask(user, "increment");
+  const companyId = user?.companyId ?? null;
+
+  const { employees, refreshEmployees } = useEmployees();
+  const [salaryMap, setSalaryMap] = useState<
+    Map<string, { basicSalary: number; currency: string }>
+  >(() => new Map());
+  const [incrementBatches, setIncrementBatches] = useState<
+    SalaryIncrementBatch[]
+  >([]);
+  const [loadedIncrementsCompanyId, setLoadedIncrementsCompanyId] = useState<
+    string | null
+  >(null);
+
+  const incrementsLoading =
+    Boolean(companyId) && loadedIncrementsCompanyId !== companyId;
 
   const [showGlobalIncrement, setShowGlobalIncrement] = useState(false);
   const [showIndividualIncrement, setShowIndividualIncrement] = useState(false);
@@ -157,6 +189,154 @@ export function DashboardPage() {
   const activePeriodName = activePeriod?.name ?? null;
 
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (!companyId) return;
+
+    let cancelled = false;
+
+    async function loadIncrementData() {
+      try {
+        const [salaries, batches] = await Promise.all([
+          fetchEmployeeBasicSalaryMap(companyId as string),
+          fetchSalaryIncrementBatches(companyId as string),
+        ]);
+        if (!cancelled) {
+          setSalaryMap(salaries);
+          setIncrementBatches(batches);
+        }
+      } catch (err) {
+        console.error("Failed to load increment workspace data:", err);
+      } finally {
+        if (!cancelled) {
+          setLoadedIncrementsCompanyId(companyId);
+        }
+      }
+    }
+
+    loadIncrementData();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
+
+  const incrementEmployees = useMemo<IncrementEmployee[]>(
+    () =>
+      employees
+        .map((emp) => {
+          const profileSalary = salaryMap.get(emp.id);
+          return {
+            id: emp.id,
+            employeeNumber: emp.employeeNumber,
+            name: `${emp.name} ${emp.surname}`.trim(),
+            department: emp.department || "Unassigned",
+            status: emp.status,
+            basicSalary:
+              profileSalary !== undefined
+                ? profileSalary.basicSalary
+                : Number(emp.salary || 0),
+            currency: profileSalary?.currency || emp.currency || "TZS",
+          };
+        })
+        .sort((a, b) => a.name.localeCompare(b.name)),
+    [employees, salaryMap],
+  );
+
+  const broadcastEmployees = useMemo<BroadcastEmployee[]>(
+    () =>
+      employees.map((emp) => ({
+        id: emp.id,
+        name: `${emp.name} ${emp.surname}`.trim(),
+        status: emp.status,
+      })),
+    [employees],
+  );
+
+  const syncUpdatedSalaries = useCallback(async () => {
+    if (!companyId) return;
+    const [salaries] = await Promise.all([
+      fetchEmployeeBasicSalaryMap(companyId),
+      refreshEmployees(),
+    ]);
+    setSalaryMap(salaries);
+  }, [companyId, refreshEmployees]);
+
+  const handleApplyGlobal = async (
+    payload: SubmitGlobalIncrementPayload,
+  ): Promise<SalaryIncrementBatch> => {
+    if (!companyId) throw new Error("No active company selected.");
+    const created = await submitSalaryIncrementBatch({
+      companyId,
+      kind: "global",
+      method: payload.method,
+      value: payload.value,
+      effectiveDate: payload.effectiveDate,
+      applyTo: payload.applyTo,
+      department: payload.applyTo === "department" ? payload.department : "",
+      employeeStatus: payload.employeeStatus,
+      reason: payload.reason,
+      employees: payload.affectedEmployees,
+      submittedByName: user?.name,
+      applyImmediately: canApproveIncrements,
+    });
+    setIncrementBatches((current) => [created, ...current]);
+    if (created.status === "Applied") {
+      await syncUpdatedSalaries();
+    }
+    return created;
+  };
+
+  const handleApplyIndividual = async (
+    payload: SubmitIndividualIncrementPayload,
+  ): Promise<SalaryIncrementBatch> => {
+    if (!companyId) throw new Error("No active company selected.");
+    const created = await submitSalaryIncrementBatch({
+      companyId,
+      kind: "individual",
+      method: payload.method,
+      value: payload.value,
+      effectiveDate: payload.effectiveDate,
+      applyTo: "individual",
+      department: payload.employee.department,
+      employeeStatus: "Individual",
+      reason: payload.reason,
+      employees: [payload.employee],
+      submittedByName: user?.name,
+      applyImmediately: canApproveIncrements,
+    });
+    setIncrementBatches((current) => [created, ...current]);
+    if (created.status === "Applied") {
+      await syncUpdatedSalaries();
+    }
+    return created;
+  };
+
+  const handleApproveBatch = async (batch: SalaryIncrementBatch) => {
+    const updated = await approveSalaryIncrementBatch(
+      batch.id,
+      user?.name,
+      batch.items,
+    );
+    setIncrementBatches((current) =>
+      current.map((b) => (b.id === updated.id ? updated : b)),
+    );
+    await syncUpdatedSalaries();
+  };
+
+  const handleRejectBatch = async (
+    batch: SalaryIncrementBatch,
+    reason?: string,
+  ) => {
+    const updated = await rejectSalaryIncrementBatch(
+      batch.id,
+      reason,
+      user?.name,
+      batch.items,
+    );
+    setIncrementBatches((current) =>
+      current.map((b) => (b.id === updated.id ? updated : b)),
+    );
+  };
   
 
   return (
@@ -226,7 +406,7 @@ export function DashboardPage() {
               </div>
             </section>
             {showLeaveWorkspace && (
-              <DashboardLeaveWorkspace />
+              <DashboardLeaveWorkspace companyId={companyId} />
             )}
             {showPayrollConfig && (
               <PayrollConfigPanel onClose={() => setShowPayrollConfig(false)} />
@@ -366,11 +546,14 @@ export function DashboardPage() {
             {showGlobalIncrement && (
               <GlobalIncrementModal
                 employees={incrementEmployees}
+                batches={incrementBatches}
+                loading={incrementsLoading}
+                canManage={canManageIncrements}
+                canApprove={canApproveIncrements}
                 onClose={() => setShowGlobalIncrement(false)}
-                onApply={(payload) => {
-                  console.log("Apply global increment", payload);
-                  setShowGlobalIncrement(false);
-                }}
+                onApply={handleApplyGlobal}
+                onApproveBatch={handleApproveBatch}
+                onRejectBatch={handleRejectBatch}
               />
             )}
             {canAdmin && showPaymentMethods && (
@@ -379,17 +562,19 @@ export function DashboardPage() {
             {showIndividualIncrement && (
               <IndividualIncrementModal
                 employees={incrementEmployees}
+                batches={incrementBatches}
+                loading={incrementsLoading}
+                canManage={canManageIncrements}
+                canApprove={canApproveIncrements}
                 onClose={() => setShowIndividualIncrement(false)}
-                onApply={(payload) => {
-                  console.log("Apply individual increment", payload);
-                  setShowIndividualIncrement(false);
-                }}
+                onApply={handleApplyIndividual}
+                onApproveBatch={handleApproveBatch}
+                onRejectBatch={handleRejectBatch}
               />
             )}
-            
+
             {showPensionReceipts && (
               <PensionReceiptsModal
-                payrollPeriod={activePeriodName ?? "Not set"}
                 onClose={() => setShowPensionReceipts(false)}
               />
             )}
@@ -398,7 +583,7 @@ export function DashboardPage() {
             )}
             {showPayslipBroadcast && (
               <PayslipBroadcastModal
-                employees={incrementEmployees}
+                employees={broadcastEmployees}
                 onClose={() => setShowPayslipBroadcast(false)}
               />
             )}
