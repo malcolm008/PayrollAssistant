@@ -1,599 +1,550 @@
 import {
-  BarChart3,
-  CalendarDays,
-  ChevronRight,
-  Clock3,
-  Download,
-  FileBarChart,
-  FileText,
-  Printer,
+  Building2,
+  Calendar,
+  Clock,
+  Eye,
+  FileBarChart2,
+  FileSpreadsheet,
+  Filter,
+  Loader2,
   Search,
+  Settings2,
+  ShieldCheck,
+  TrendingUp,
   Users,
-  WalletCards,
-  X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
-import { Button } from "../../components/ui/Button";
+import Button from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
-import { Input } from "../../components/ui/Input";
+import { useAuth } from "../../hooks/useAuth";
+import { useCompany } from "../../hooks/useCompany";
+import { useEmployees } from "../../hooks/useEmployees";
+import { usePayrollPeriod } from "../../hooks/usePayrollPeriod";
+import { hasModuleAccess, isSystemAdmin } from "../../lib/permissions";
+import { buildReportDocument, REPORT_CATALOG } from "../../lib/reportBuilder";
+import { logSystemNotification } from "../../services/notificationLogger";
+import {
+  buildDefaultReportSettings,
+  fetchCompanyReportSettings,
+  saveCompanyReportSettings,
+} from "../../services/reportSettings";
+import type {
+  CompanyReportSettings,
+  ReportCategory,
+  ReportDefinition,
+  ReportDocumentData,
+  ReportId,
+} from "../../types/report";
+import ReportCustomizeModal from "./ReportCustomizeModal";
+import ReportPreviewModal from "./ReportPreviewModal";
 
-type ReportCategory =
-  | "All"
-  | "Payroll"
-  | "Attendance"
-  | "Employees"
-  | "Management";
-
-interface ReportDefinition {
-  id: string;
-  title: string;
-  description: string;
-  category: Exclude<ReportCategory, "All">;
-  icon: React.ReactNode;
-  frequency: string;
-}
-
-const reports: ReportDefinition[] = [
-  {
-    id: "payroll-register",
-    title: "Payroll Register",
-    description:
-      "Detailed payroll register showing employee earnings, deductions and net pay.",
-    category: "Payroll",
-    icon: <WalletCards size={19} />,
-    frequency: "Monthly",
-  },
-  {
-    id: "payroll-summary",
-    title: "Payroll Summary",
-    description:
-      "Summary of gross payroll, deductions and total net payroll for the selected period.",
-    category: "Payroll",
-    icon: <FileBarChart size={19} />,
-    frequency: "Monthly",
-  },
-  {
-    id: "payslip-report",
-    title: "Payslip Report",
-    description:
-      "Generate employee payslip information for the selected payroll period.",
-    category: "Payroll",
-    icon: <FileText size={19} />,
-    frequency: "Monthly",
-  },
-  {
-    id: "deduction-report",
-    title: "Deduction Report",
-    description:
-      "Review payroll deductions across employees and departments.",
-    category: "Payroll",
-    icon: <BarChart3 size={19} />,
-    frequency: "Monthly",
-  },
-  {
-    id: "daily-attendance",
-    title: "Daily Attendance",
-    description:
-      "Attendance register showing employee presence, absence, check-in and check-out.",
-    category: "Attendance",
-    icon: <CalendarDays size={19} />,
-    frequency: "Daily",
-  },
-  {
-    id: "monthly-attendance",
-    title: "Monthly Attendance",
-    description:
-      "Monthly attendance overview including attendance days and working hours.",
-    category: "Attendance",
-    icon: <CalendarDays size={19} />,
-    frequency: "Monthly",
-  },
-  {
-    id: "absence-report",
-    title: "Absence Report",
-    description:
-      "Identify employees with absences during the selected reporting period.",
-    category: "Attendance",
-    icon: <Clock3 size={19} />,
-    frequency: "Daily / Monthly",
-  },
-  {
-    id: "overtime-report",
-    title: "Overtime Report",
-    description:
-      "Review overtime hours recorded by employee and department.",
-    category: "Attendance",
-    icon: <Clock3 size={19} />,
-    frequency: "Monthly",
-  },
-  {
-    id: "employee-register",
-    title: "Employee Register",
-    description:
-      "Complete employee listing with department, position and employment information.",
-    category: "Employees",
-    icon: <Users size={19} />,
-    frequency: "On Demand",
-  },
-  {
-    id: "active-employees",
-    title: "Active Employees",
-    description:
-      "List of employees currently active within the selected company.",
-    category: "Employees",
-    icon: <Users size={19} />,
-    frequency: "On Demand",
-  },
-  {
-    id: "department-report",
-    title: "Department Report",
-    description:
-      "Employee and payroll information grouped by department.",
-    category: "Employees",
-    icon: <BarChart3 size={19} />,
-    frequency: "Monthly",
-  },
-  {
-    id: "payroll-cost",
-    title: "Payroll Cost Analysis",
-    description:
-      "Management-level view of payroll costs across departments and periods.",
-    category: "Management",
-    icon: <BarChart3 size={19} />,
-    frequency: "Monthly",
-  },
+const CATEGORIES: Array<{ id: "all" | ReportCategory; label: string }> = [
+  { id: "all", label: "All Reports" },
+  { id: "payroll", label: "Payroll" },
+  { id: "attendance", label: "Attendance" },
+  { id: "employees", label: "Employees" },
+  { id: "management", label: "Management" },
 ];
 
-const categories: ReportCategory[] = [
-  "All",
-  "Payroll",
-  "Attendance",
-  "Employees",
-  "Management",
-];
+const CATEGORY_ICON_MAP = {
+  payroll: FileSpreadsheet,
+  attendance: Clock,
+  employees: Users,
+  management: TrendingUp,
+};
 
-function CategoryButton({
-  category,
-  active,
-  onClick,
-}: {
-  category: ReportCategory;
-  active: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      onClick={onClick}
-      className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
-        active
-          ? "bg-[var(--color-brand)] text-[var(--color-bg)]"
-          : "text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
-      }`}
-    >
-      {category}
-    </button>
-  );
-}
+export default function ReportsPage() {
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? "";
+  const { company, departments } = useCompany();
+  const { employees } = useEmployees();
+  const { periods, activePeriod } = usePayrollPeriod();
 
-function ReportPreview({
-  report,
-  onClose,
-}: {
-  report: ReportDefinition;
-  onClose: () => void;
-}) {
-  return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[90vh] w-full max-w-5xl flex-col overflow-hidden rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-[var(--color-border)] px-6 py-4">
-          <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-[var(--color-brand)]">
-              Report Preview
-            </p>
-
-            <h2 className="mt-1 text-sm font-semibold text-[var(--color-text)]">
-              {report.title}
-            </h2>
-          </div>
-
-          <button
-            onClick={onClose}
-            className="flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-text-muted)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
-          >
-            <X size={17} />
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[var(--color-surface-hover)] px-6 py-3">
-          <div className="flex items-center gap-3">
-            <span className="rounded-md bg-[var(--color-brand-soft)] px-2.5 py-1 text-[10px] font-semibold text-[var(--color-brand)]">
-              September 2026
-            </span>
-
-            <span className="text-xs text-[var(--color-text-muted)]">
-              All Departments
-            </span>
-          </div>
-
-          <div className="flex gap-2">
-            <Button variant="secondary">
-              <Printer size={15} />
-              Print
-            </Button>
-
-            <Button>
-              <Download size={15} />
-              Export
-            </Button>
-          </div>
-        </div>
-
-        <div className="overflow-auto p-6">
-          <div className="rounded-lg border border-[var(--color-border)]">
-            <div className="border-b border-[var(--color-border)] p-5">
-              <p className="text-[10px] font-semibold uppercase tracking-[0.15em] text-[var(--color-text-muted)]">
-                Payroll Assistant
-              </p>
-
-              <h3 className="mt-2 text-lg font-semibold text-[var(--color-text)]">
-                {report.title}
-              </h3>
-
-              <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                Reporting period: 01 September 2026 — 30 September 2026
-              </p>
-            </div>
-
-            <div className="grid gap-4 p-5 sm:grid-cols-3">
-              <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-hover)] p-4">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-[var(--color-text-muted)]">
-                  Employees
-                </p>
-                <p className="mt-2 text-xl font-semibold text-[var(--color-text)]">
-                  126
-                </p>
-              </div>
-
-              <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-hover)] p-4">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-[var(--color-text-muted)]">
-                  Total Records
-                </p>
-                <p className="mt-2 text-xl font-semibold text-[var(--color-text)]">
-                  126
-                </p>
-              </div>
-
-              <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-hover)] p-4">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-[var(--color-text-muted)]">
-                  Generated
-                </p>
-                <p className="mt-2 text-xl font-semibold text-[var(--color-brand)]">
-                  Today
-                </p>
-              </div>
-            </div>
-
-            <div className="overflow-x-auto px-5 pb-5">
-              <table className="w-full min-w-[700px] text-left">
-                <thead>
-                  <tr className="border-b border-[var(--color-border)] text-[10px] uppercase tracking-[0.12em] text-[var(--color-text-muted)]">
-                    <th className="px-3 py-3">Employee</th>
-                    <th className="px-3 py-3">Department</th>
-                    <th className="px-3 py-3">Status</th>
-                    <th className="px-3 py-3">Amount</th>
-                  </tr>
-                </thead>
-
-                <tbody>
-                  {[
-                    ["John Mwangi", "Finance", "Complete", "TZS 2,420,000"],
-                    ["Sarah Johnson", "Human Resources", "Complete", "TZS 3,100,000"],
-                    ["Michael Smith", "Information Technology", "Complete", "TZS 4,300,000"],
-                    ["Amina Hassan", "Administration", "Pending", "TZS 1,850,000"],
-                  ].map((row) => (
-                    <tr
-                      key={row[0]}
-                      className="border-b border-[var(--color-border)]"
-                    >
-                      <td className="px-3 py-3 text-xs font-medium text-[var(--color-text)]">
-                        {row[0]}
-                      </td>
-
-                      <td className="px-3 py-3 text-xs text-[var(--color-text-secondary)]">
-                        {row[1]}
-                      </td>
-
-                      <td className="px-3 py-3 text-xs text-[var(--color-text-secondary)]">
-                        {row[2]}
-                      </td>
-
-                      <td className="px-3 py-3 text-xs font-semibold text-[var(--color-text)]">
-                        {row[3]}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-export function ReportsPage() {
-  const [category, setCategory] =
-    useState<ReportCategory>("All");
-
+  const [category, setCategory] = useState<"all" | ReportCategory>("all");
   const [search, setSearch] = useState("");
-  const [period, setPeriod] = useState("September 2026");
-  const [selectedReport, setSelectedReport] =
-    useState<ReportDefinition | null>(null);
+  const [selectedPeriodId, setSelectedPeriodId] = useState<string>("");
+  const [attendanceDate, setAttendanceDate] = useState(() =>
+    new Date().toISOString().slice(0, 10),
+  );
+  const [departmentFilter, setDepartmentFilter] = useState("ALL");
+
+  const [loadedCompanyId, setLoadedCompanyId] = useState("");
+  const [reportSettings, setReportSettings] = useState<CompanyReportSettings>(
+    () => buildDefaultReportSettings(companyId, company?.name ?? ""),
+  );
+
+  const [customizing, setCustomizing] = useState(false);
+  const [generatingId, setGeneratingId] = useState<ReportId | null>(null);
+  const [previewDoc, setPreviewDoc] = useState<ReportDocumentData | null>(null);
+  const [error, setError] = useState("");
+
+  const canCustomizeTemplate =
+    isSystemAdmin(user) ||
+    hasModuleAccess(user, "payroll", "manage") ||
+    hasModuleAccess(user, "employees", "manage");
+
+  useEffect(() => {
+    if (!companyId) return;
+    let active = true;
+
+    const loadSettings = async () => {
+      try {
+        const fetched = await fetchCompanyReportSettings(
+          companyId,
+          company?.name ?? "",
+        );
+        if (!active) return;
+        setReportSettings(fetched);
+      } finally {
+        if (active) setLoadedCompanyId(companyId);
+      }
+    };
+
+    void loadSettings();
+    return () => {
+      active = false;
+    };
+  }, [companyId, company?.name]);
+
+  const effectiveSettings = useMemo(
+    () =>
+      loadedCompanyId === companyId
+        ? reportSettings
+        : buildDefaultReportSettings(companyId, company?.name ?? ""),
+    [company?.name, companyId, loadedCompanyId, reportSettings],
+  );
+
+  const effectivePeriod = useMemo(() => {
+    if (selectedPeriodId) {
+      return periods.find((p) => p.id === selectedPeriodId) ?? activePeriod ?? periods[0] ?? null;
+    }
+    return activePeriod ?? periods[0] ?? null;
+  }, [activePeriod, periods, selectedPeriodId]);
+
+  const departmentOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of departments) {
+      if (d.name.trim()) set.add(d.name.trim());
+    }
+    for (const e of employees) {
+      if (e.department.trim()) set.add(e.department.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [departments, employees]);
 
   const filteredReports = useMemo(() => {
-    const query = search.trim().toLowerCase();
-
-    return reports.filter((report) => {
+    const q = search.trim().toLowerCase();
+    return REPORT_CATALOG.filter((item) => {
       const matchesCategory =
-        category === "All" || report.category === category;
-
+        category === "all" || item.category === category;
       const matchesSearch =
-        !query ||
-        report.title.toLowerCase().includes(query) ||
-        report.description.toLowerCase().includes(query) ||
-        report.category.toLowerCase().includes(query);
-
+        !q ||
+        item.title.toLowerCase().includes(q) ||
+        item.description.toLowerCase().includes(q);
       return matchesCategory && matchesSearch;
     });
   }, [category, search]);
 
-  const payrollReports = reports.filter(
-    (report) => report.category === "Payroll",
-  ).length;
+  const counts = useMemo(
+    () => ({
+      total: REPORT_CATALOG.length,
+      payroll: REPORT_CATALOG.filter((r) => r.category === "payroll").length,
+      attendance: REPORT_CATALOG.filter((r) => r.category === "attendance").length,
+      employees: REPORT_CATALOG.filter((r) => r.category === "employees").length,
+      management: REPORT_CATALOG.filter((r) => r.category === "management").length,
+    }),
+    [],
+  );
 
-  const attendanceReports = reports.filter(
-    (report) => report.category === "Attendance",
-  ).length;
+  const openReport = async (def: ReportDefinition) => {
+    if (!companyId || generatingId) return;
+    setGeneratingId(def.id);
+    setError("");
+    try {
+      const doc = await buildReportDocument({
+        reportId: def.id,
+        companyId,
+        companyName: effectiveSettings.displayName || company?.name || "",
+        referencePrefix: effectiveSettings.referencePrefix,
+        generatedBy: user?.name || user?.email || "System User",
+        period: effectivePeriod,
+        attendanceDate,
+        departmentFilter,
+        employees,
+      });
+      setPreviewDoc(doc);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to build report data.",
+      );
+    } finally {
+      setGeneratingId(null);
+    }
+  };
 
-  const employeeReports = reports.filter(
-    (report) => report.category === "Employees",
+  const handleSaveTemplate = async (next: CompanyReportSettings) => {
+    const saved = await saveCompanyReportSettings(next, user?.id);
+    setReportSettings(saved);
+    setLoadedCompanyId(companyId);
+    void logSystemNotification({
+      companyId,
+      category: "report",
+      severity: "info",
+      title: "Report Branding Template Updated",
+      message: `Updated report logo, header metadata, and ${saved.signatories.filter((s) => s.enabled).length} active signatory block(s).`,
+      actionPath: "/reports",
+      actorId: user?.id,
+      actorName: user?.name,
+    });
+  };
+
+  const activeSignatoriesCount = effectiveSettings.signatories.filter(
+    (s) => s.enabled,
   ).length;
 
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div>
-        <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[var(--color-brand)]">
-          Reporting
-        </p>
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-text)]">
+            Reports & Compliance Statements
+          </h1>
+          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
+            Generate live payroll registers, statutory deduction schedules,
+            attendance logs, and executive cost reports styled with your
+            company template.
+          </p>
+        </div>
 
-        <h1 className="mt-2 text-2xl font-semibold text-[var(--color-text)]">
-          Reports
-        </h1>
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Active Branding Chip */}
+          <div className="flex items-center gap-2.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2">
+            {effectiveSettings.logoDataUrl ? (
+              <img
+                src={effectiveSettings.logoDataUrl}
+                alt="Company Logo"
+                className="h-7 max-w-[70px] rounded object-contain bg-white px-1"
+              />
+            ) : (
+              <div
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-white"
+                style={{ backgroundColor: effectiveSettings.accentColor }}
+              >
+                <Building2 size={14} />
+              </div>
+            )}
+            <div className="text-left">
+              <p className="text-xs font-semibold text-[var(--color-text)]">
+                {effectiveSettings.displayName ||
+                  company?.name ||
+                  "Company Template"}
+              </p>
+              <p className="text-[10px] text-[var(--color-text-muted)]">
+                Prefix: {effectiveSettings.referencePrefix} •{" "}
+                {activeSignatoriesCount} Signatory Block(s)
+              </p>
+            </div>
+          </div>
 
-        <p className="mt-1 max-w-2xl text-sm text-[var(--color-text-secondary)]">
-          Generate, preview and export payroll, attendance, employee and
-          management reports.
-        </p>
+          {canCustomizeTemplate && (
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setCustomizing(true)}
+            >
+              <Settings2 size={15} />
+              Customize Template
+            </Button>
+          )}
+        </div>
       </div>
 
-      {/* Summary */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card className="p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Total Reports
-              </p>
-              <p className="mt-2 text-2xl font-semibold text-[var(--color-text)]">
-                {reports.length}
-              </p>
-            </div>
+      {error && (
+        <div className="rounded-xl border border-[var(--color-danger)]/40 bg-[var(--color-danger-soft)] px-4 py-3 text-xs text-[var(--color-danger)]">
+          {error}
+        </div>
+      )}
 
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
-              <FileBarChart size={18} />
-            </div>
-          </div>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Payroll
-              </p>
-              <p className="mt-2 text-2xl font-semibold text-[var(--color-text)]">
-                {payrollReports}
-              </p>
-            </div>
-
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
-              <WalletCards size={18} />
-            </div>
-          </div>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Attendance
-              </p>
-              <p className="mt-2 text-2xl font-semibold text-[var(--color-text)]">
-                {attendanceReports}
-              </p>
-            </div>
-
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
-              <Clock3 size={18} />
-            </div>
-          </div>
-        </Card>
-
-        <Card className="p-5">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-xs text-[var(--color-text-muted)]">
-                Employee
-              </p>
-              <p className="mt-2 text-2xl font-semibold text-[var(--color-text)]">
-                {employeeReports}
-              </p>
-            </div>
-
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
-              <Users size={18} />
-            </div>
-          </div>
-        </Card>
+      {/* Summary Stats */}
+      <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+        <SummaryCard
+          label="Total Reports"
+          value={counts.total}
+          icon={FileBarChart2}
+          tone="brand"
+        />
+        <SummaryCard
+          label="Payroll"
+          value={counts.payroll}
+          icon={FileSpreadsheet}
+          tone="success"
+        />
+        <SummaryCard
+          label="Attendance"
+          value={counts.attendance}
+          icon={Clock}
+          tone="warning"
+        />
+        <SummaryCard
+          label="Employees"
+          value={counts.employees}
+          icon={Users}
+          tone="default"
+        />
+        <SummaryCard
+          label="Management"
+          value={counts.management}
+          icon={TrendingUp}
+          tone="brand"
+        />
       </div>
 
-      {/* Controls */}
-      <Card className="overflow-hidden">
-        <div className="border-b border-[var(--color-border)] p-5">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-            <div className="relative xl:w-80">
+      {/* Filters & Scope Toolbar */}
+      <Card>
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            {CATEGORIES.map((item) => {
+              const active = category === item.id;
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setCategory(item.id)}
+                  className={`rounded-lg px-3.5 py-2 text-xs font-medium transition-colors ${
+                    active
+                      ? "bg-[var(--color-brand)] text-white"
+                      : "bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+                  }`}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
+            <div className="relative">
               <Search
                 size={15}
-                className="absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
               />
-
-              <Input
+              <input
+                type="text"
                 value={search}
-                onChange={(event) => setSearch(event.target.value)}
+                onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search reports..."
-                className="pl-9"
+                className="h-10 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] pl-9 pr-3 text-sm text-[var(--color-text)] placeholder:text-[var(--color-text-muted)] outline-none focus:border-[var(--color-brand)]"
               />
             </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="relative">
-                <select
-                  value={period}
-                  onChange={(event) => setPeriod(event.target.value)}
-                  className="h-10 appearance-none rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] px-3 pr-9 text-xs text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
-                >
-                  <option>September 2026</option>
-                  <option>August 2026</option>
-                  <option>July 2026</option>
-                  <option>June 2026</option>
-                </select>
-
-                <CalendarDays
-                  size={14}
-                  className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
-                />
-              </div>
-
-              <Button>
-                <FileBarChart size={15} />
-                Generate Report
-              </Button>
+            <div className="relative">
+              <Calendar
+                size={15}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
+              />
+              <select
+                value={effectivePeriod?.id ?? ""}
+                onChange={(e) => setSelectedPeriodId(e.target.value)}
+                className="h-10 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] pl-9 pr-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
+              >
+                {periods.length === 0 ? (
+                  <option value="">No payroll period</option>
+                ) : (
+                  periods.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} ({p.status})
+                    </option>
+                  ))
+                )}
+              </select>
             </div>
+
+            <div className="relative">
+              <Filter
+                size={15}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
+              />
+              <select
+                value={departmentFilter}
+                onChange={(e) => setDepartmentFilter(e.target.value)}
+                className="h-10 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] pl-9 pr-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
+              >
+                <option value="ALL">All Departments</option>
+                {departmentOptions.map((dept) => (
+                  <option key={dept} value={dept}>
+                    {dept}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <label className="flex items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-elevated)] px-3">
+              <span className="text-[11px] font-medium text-[var(--color-text-muted)] whitespace-nowrap">
+                Daily Log Date
+              </span>
+              <input
+                type="date"
+                value={attendanceDate}
+                onChange={(e) => setAttendanceDate(e.target.value)}
+                className="h-10 w-full bg-transparent text-sm text-[var(--color-text)] outline-none"
+              />
+            </label>
           </div>
-        </div>
-
-        {/* Categories */}
-        <div className="flex flex-wrap gap-1 border-b border-[var(--color-border)] p-3">
-          {categories.map((item) => (
-            <CategoryButton
-              key={item}
-              category={item}
-              active={category === item}
-              onClick={() => setCategory(item)}
-            />
-          ))}
-        </div>
-
-        {/* Report list */}
-        <div className="grid gap-4 p-5 md:grid-cols-2 xl:grid-cols-3">
-          {filteredReports.map((report) => (
-            <div
-              key={report.id}
-              className="group rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 transition-colors hover:border-[var(--color-brand)]/40 hover:bg-[var(--color-surface-hover)]"
-            >
-              <div className="flex items-start justify-between">
-                <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
-                  {report.icon}
-                </div>
-
-                <span className="rounded-full bg-[var(--color-surface-hover)] px-2.5 py-1 text-[9px] font-medium text-[var(--color-text-muted)]">
-                  {report.frequency}
-                </span>
-              </div>
-
-              <p className="mt-4 text-[10px] font-semibold uppercase tracking-[0.13em] text-[var(--color-brand)]">
-                {report.category}
-              </p>
-
-              <h3 className="mt-2 text-sm font-semibold text-[var(--color-text)]">
-                {report.title}
-              </h3>
-
-              <p className="mt-2 min-h-[40px] text-xs leading-5 text-[var(--color-text-secondary)]">
-                {report.description}
-              </p>
-
-              <div className="mt-5 flex items-center gap-2">
-                <button
-                  onClick={() => setSelectedReport(report)}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-lg border border-[var(--color-border-strong)] px-3 py-2 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-brand)] hover:text-[var(--color-brand)]"
-                >
-                  Preview
-                  <ChevronRight size={14} />
-                </button>
-
-                <button
-                  onClick={() => setSelectedReport(report)}
-                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-brand)] text-[var(--color-bg)] transition-opacity hover:opacity-90"
-                  title="Generate report"
-                >
-                  <Download size={15} />
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-
-        {filteredReports.length === 0 && (
-          <div className="p-14 text-center">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[var(--color-surface-hover)] text-[var(--color-text-muted)]">
-              <Search size={21} />
-            </div>
-
-            <p className="mt-4 text-sm font-medium text-[var(--color-text)]">
-              No reports found
-            </p>
-
-            <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-              Try another report name or category.
-            </p>
-          </div>
-        )}
-
-        <div className="border-t border-[var(--color-border)] px-5 py-4">
-          <p className="text-xs text-[var(--color-text-muted)]">
-            Showing{" "}
-            <span className="font-medium text-[var(--color-text-secondary)]">
-              {filteredReports.length}
-            </span>{" "}
-            of{" "}
-            <span className="font-medium text-[var(--color-text-secondary)]">
-              {reports.length}
-            </span>{" "}
-            reports
-          </p>
         </div>
       </Card>
 
-      {selectedReport && (
-        <ReportPreview
-          report={selectedReport}
-          onClose={() => setSelectedReport(null)}
+      {/* Report Grid */}
+      {filteredReports.length === 0 ? (
+        <Card>
+          <p className="py-12 text-center text-sm text-[var(--color-text-muted)]">
+            No reports match your search criteria.
+          </p>
+        </Card>
+      ) : (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {filteredReports.map((report) => {
+            const Icon = CATEGORY_ICON_MAP[report.category];
+            const isGenerating = generatingId === report.id;
+
+            return (
+              <div
+                key={report.id}
+                className="flex flex-col justify-between rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 transition-colors hover:border-[var(--color-border-strong)]"
+              >
+                <div>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
+                        <Icon size={18} />
+                      </div>
+                      <div>
+                        <span className="text-[11px] font-medium uppercase tracking-wider text-[var(--color-text-muted)]">
+                          {report.category}
+                        </span>
+                        <h3 className="text-sm font-semibold text-[var(--color-text)]">
+                          {report.title}
+                        </h3>
+                      </div>
+                    </div>
+
+                    {report.requiresOfficialSignoff && (
+                      <span
+                        title="Includes authorized personnel signature blocks"
+                        className="inline-flex items-center gap-1 rounded-full bg-[var(--color-success-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--color-success)]"
+                      >
+                        <ShieldCheck size={11} />
+                        Sign-off
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="mt-3 text-xs leading-relaxed text-[var(--color-text-secondary)]">
+                    {report.description}
+                  </p>
+                </div>
+
+                <div className="mt-5 flex items-center justify-between border-t border-[var(--color-border)] pt-3">
+                  <span className="text-[11px] text-[var(--color-text-muted)]">
+                    {report.category === "attendance" &&
+                    report.id === "daily-attendance"
+                      ? attendanceDate
+                      : effectivePeriod?.name || "Live Data"}
+                  </span>
+
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="h-8 px-3 text-xs"
+                    disabled={Boolean(generatingId)}
+                    onClick={() => void openReport(report)}
+                  >
+                    {isGenerating ? (
+                      <Loader2 size={13} className="animate-spin" />
+                    ) : (
+                      <Eye size={13} />
+                    )}
+                    {isGenerating ? "Building..." : "Generate Report"}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Template Customization Modal */}
+      {customizing && (
+        <ReportCustomizeModal
+          settings={effectiveSettings}
+          companyName={company?.name ?? ""}
+          onClose={() => setCustomizing(false)}
+          onSave={handleSaveTemplate}
         />
       )}
+
+      {/* Live Report Preview, Print / PDF & CSV Export Modal */}
+      {previewDoc && (
+        <ReportPreviewModal
+          report={previewDoc}
+          company={company}
+          settings={effectiveSettings}
+          onClose={() => setPreviewDoc(null)}
+          onCustomize={() => setCustomizing(true)}
+          onExported={(mode) => {
+            void logSystemNotification({
+              companyId,
+              category: "report",
+              severity: "info",
+              title: `${previewDoc.title} ${mode === "csv" ? "Exported (CSV)" : "Printed / Saved PDF"}`,
+              message: `Reference ${previewDoc.referenceCode} (${previewDoc.periodLabel}) generated using ${previewDoc.dataSourceNote}.`,
+              actionPath: "/reports",
+              actorId: user?.id,
+              actorName: user?.name,
+            });
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function SummaryCard({
+  label,
+  value,
+  icon: Icon,
+  tone,
+}: {
+  label: string;
+  value: number;
+  icon: React.ComponentType<{ size?: number }>;
+  tone: "default" | "brand" | "success" | "warning";
+}) {
+  const toneClass =
+    tone === "brand"
+      ? "bg-[var(--color-brand-soft)] text-[var(--color-brand)]"
+      : tone === "success"
+        ? "bg-[var(--color-success-soft)] text-[var(--color-success)]"
+        : tone === "warning"
+          ? "bg-[var(--color-warning-soft)] text-[var(--color-warning)]"
+          : "bg-[var(--color-surface-elevated)] text-[var(--color-text-secondary)]";
+
+  return (
+    <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-4">
+      <div className="flex items-center justify-between">
+        <span className="text-xs font-medium text-[var(--color-text-secondary)]">
+          {label}
+        </span>
+        <div
+          className={`flex h-8 w-8 items-center justify-center rounded-lg ${toneClass}`}
+        >
+          <Icon size={16} />
+        </div>
+      </div>
+      <p className="mt-2 text-2xl font-bold text-[var(--color-text)]">
+        {value}
+      </p>
     </div>
   );
 }

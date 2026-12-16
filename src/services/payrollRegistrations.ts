@@ -1,4 +1,5 @@
 import { supabase } from "../lib/supabase";
+import { logSystemNotification } from "./notificationLogger";
 import type {
   PayrollRegistrationRecord,
   PayrollRegistrationStatus,
@@ -43,7 +44,21 @@ export async function fetchPayrollRegistrations(
     .order("registered_at", { ascending: false });
 
   if (error) throw new Error(error.message);
-  return ((data ?? []) as unknown as PayrollRegistrationRow[]).map(mapRow);
+  const created = ((data ?? []) as unknown as PayrollRegistrationRow[]).map(
+    mapRow,
+  );
+  if (created.length > 0) {
+    void logSystemNotification({
+      companyId,
+      category: "payroll",
+      severity: "info",
+      title: "Employees Registered to Payroll",
+      message: `${created.length} employee(s) registered for the selected payroll period.`,
+      actionPath: "/payroll/register",
+      actorId: registeredBy,
+    });
+  }
+  return created;
 }
 
 /**
@@ -76,7 +91,21 @@ export async function registerEmployeesBatch(
     .select(COLUMNS);
 
   if (error) throw new Error(error.message);
-  return ((data ?? []) as unknown as PayrollRegistrationRow[]).map(mapRow);
+  const created = ((data ?? []) as unknown as PayrollRegistrationRow[]).map(
+    mapRow,
+  );
+  if (created.length > 0) {
+    void logSystemNotification({
+      companyId,
+      category: "payroll",
+      severity: "info",
+      title: "Employees Registered to Payroll",
+      message: `${created.length} employee(s) registered for the selected payroll period.`,
+      actionPath: "/payroll/register",
+      actorId: registeredBy,
+    });
+  }
+  return created;
 }
 
 /**
@@ -98,4 +127,12 @@ export async function dropEmployeesBatch(
     .in("employee_id", uniqueIds);
 
   if (error) throw new Error(error.message);
+  void logSystemNotification({
+    companyId,
+    category: "payroll",
+    severity: "warning",
+    title: "Employees Dropped from Payroll",
+    message: `${uniqueIds.length} employee(s) removed from the open payroll period.`,
+    actionPath: "/payroll/register",
+  });
 }

@@ -1021,7 +1021,6 @@ function PayrollInputEditor({
               <Panel
                 icon={Banknote}
                 title="Temporary Payments"
-                subtitle={`Period-specific earnings for ${periodName} drawn from Temporary payment variables.`}
               >
                 {temporaryVars.length === 0 ? (
                   <EmptyHint message="No active Temporary payment variables configured yet." />
@@ -1055,7 +1054,6 @@ function PayrollInputEditor({
               <Panel
                 icon={Wallet}
                 title="Other Temporary Payments (Tax & Pension Categorized)"
-                subtitle="Grouped by income tax (PAYE) and pension treatment."
               >
                 {otherTempVars.length === 0 ? (
                   <EmptyHint message="No active Other Temporary payment variables configured yet." />
@@ -1122,7 +1120,6 @@ function PayrollInputEditor({
               <Panel
                 icon={Receipt}
                 title="Deductions"
-                subtitle="Drawn from System Administration → Deductions Variables (Deductions)."
               >
                 {deductionVars.length === 0 ? (
                   <EmptyHint message="No deduction variables configured yet." />
@@ -1160,7 +1157,6 @@ function PayrollInputEditor({
               <Panel
                 icon={Receipt}
                 title="Bills"
-                subtitle="Drawn from System Administration → Deductions Variables (Bills)."
               >
                 {billVars.length === 0 ? (
                   <EmptyHint message="No bill variables configured yet." />
@@ -1196,7 +1192,6 @@ function PayrollInputEditor({
               <Panel
                 icon={Receipt}
                 title="Advances"
-                subtitle="Drawn from System Administration → Deductions Variables (Advances)."
               >
                 {advanceVars.length === 0 ? (
                   <EmptyHint message="No advance variables configured yet." />
@@ -1269,7 +1264,6 @@ function PayrollInputEditor({
             <Panel
               icon={PiggyBank}
               title="Company Provident Fund"
-              subtitle="Employee and employer contribution percentages are calculated against Basic Salary."
             >
               <div className="grid gap-4 sm:grid-cols-2">
                 <ToggleCard
@@ -1695,17 +1689,15 @@ function MetaItem({ label, value }: { label: string; value: string }) {
 function Panel({
   icon: Icon,
   title,
-  subtitle,
   children,
 }: {
   icon: React.ElementType;
   title: string;
-  subtitle?: string;
   children: React.ReactNode;
 }) {
   return (
     <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5">
-      <div className="mb-4 flex items-start gap-3">
+      <div className="mb-4 flex items-center gap-3">
         <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
           <Icon size={17} />
         </div>
@@ -1713,11 +1705,6 @@ function Panel({
           <h3 className="text-sm font-semibold text-[var(--color-text)]">
             {title}
           </h3>
-          {subtitle && (
-            <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-              {subtitle}
-            </p>
-          )}
         </div>
       </div>
 

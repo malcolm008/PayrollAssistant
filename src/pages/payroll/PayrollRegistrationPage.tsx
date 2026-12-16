@@ -417,10 +417,6 @@ export function PayrollRegistrationPage() {
           <h1 className="text-2xl font-bold tracking-tight text-[var(--color-text)]">
             Payroll Registration
           </h1>
-          <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-            Register or drop active employees who have payroll input recorded
-            for the selected payroll period.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">

@@ -1,4 +1,5 @@
 import { supabase } from "../lib/supabase";
+import { logSystemNotification } from "./notificationLogger";
 import type {
   AdvanceRecord,
   AdvanceRepayment,
@@ -216,7 +217,20 @@ export async function createAdvanceRow(
     .single();
 
   if (error) throw new Error(error.message);
-  return mapAdvance(inserted as unknown as AdvanceRow, []);
+  const record = mapAdvance(inserted as unknown as AdvanceRow, []);
+  void logSystemNotification({
+    companyId,
+    category: "advance",
+    severity: status === "Pending Approval" ? "action" : "info",
+    title:
+      status === "Pending Approval"
+        ? "Advance Request Awaiting Approval"
+        : `Advance Recorded (${status})`,
+    message: `${record.employeeName} — ${record.type} (${record.advanceCode}) for TZS ${record.amount.toLocaleString()}.`,
+    actionPath: "/advances",
+    actorName,
+  });
+  return record;
 }
 
 export async function updateAdvanceStatusRow(
@@ -257,7 +271,24 @@ export async function updateAdvanceStatusRow(
     .single();
 
   if (error) throw new Error(error.message);
-  return mapAdvance(data as unknown as AdvanceRow, []);
+  const updated = mapAdvance(data as unknown as AdvanceRow, []);
+  void logSystemNotification({
+    companyId,
+    category: "advance",
+    severity:
+      status === "Pending Approval"
+        ? "action"
+        : status === "Approved" || status === "Paid"
+          ? "success"
+          : status === "Rejected"
+            ? "warning"
+            : "info",
+    title: `Advance ${status}`,
+    message: `${updated.employeeName} (${updated.advanceCode}) marked as ${status}.`,
+    actionPath: "/advances",
+    actorName: metadata?.approvedBy,
+  });
+  return updated;
 }
 
 export async function recordAdvanceRepaymentRow(

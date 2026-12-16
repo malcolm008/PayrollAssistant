@@ -1,5 +1,6 @@
 import { supabase } from "../lib/supabase";
 import { recordAdvanceRepaymentRow } from "./advances";
+import { logSystemNotification } from "./notificationLogger";
 import type { AdvanceRecord } from "../types/advance";
 import {
   DEFAULT_STATUTORY_SETTINGS,
@@ -564,7 +565,18 @@ export async function saveProcessedPayrollRun(params: {
     throw new Error(itemsError.message);
   }
 
-  return mapRunRow(runRow, params.items);
+  const run = mapRunRow(runRow, params.items);
+  void logSystemNotification({
+    companyId: params.companyId,
+    category: "payroll",
+    severity: "action",
+    title: `Payroll Run #${run.runNumber} Processed`,
+    message: `${params.payrollPeriodName} processed for ${params.totals.employeeCount} employee(s) — Net TZS ${Math.round(params.totals.totalNetPay).toLocaleString()}. Awaiting approval.`,
+    actionPath: "/payroll",
+    actorId: params.processedBy,
+    actorName: params.processedByName,
+  });
+  return run;
 }
 
 export async function transitionPayrollRun(params: {
@@ -621,5 +633,18 @@ export async function transitionPayrollRun(params: {
     }
   }
 
-  return mapRunRow(data as unknown as PayrollRunRow, params.run.items);
+  const updated = mapRunRow(data as unknown as PayrollRunRow, params.run.items);
+  void logSystemNotification({
+    companyId: params.companyId,
+    category: "payroll",
+    severity:
+      params.nextStatus === "Paid" || params.nextStatus === "Approved"
+        ? "success"
+        : "warning",
+    title: `Payroll Run #${params.run.runNumber} ${params.nextStatus}`,
+    message: `${params.run.payrollPeriodName} status changed to ${params.nextStatus} (${params.run.employeeCount} staff).`,
+    actionPath: "/payroll",
+    actorName: params.reviewerName,
+  });
+  return updated;
 }

@@ -1,4 +1,5 @@
 import { supabase } from "../lib/supabase";
+import { logSystemNotification } from "./notificationLogger";
 import type { BroadcastRecord } from "../types/payslipBroadcast";
 
 interface PayslipBroadcastRow {
@@ -84,5 +85,15 @@ export async function createPayslipBroadcast(params: {
     .single();
 
   if (error) throw new Error(error.message);
-  return mapRow(data as unknown as PayslipBroadcastRow);
+  const record = mapRow(data as unknown as PayslipBroadcastRow);
+  void logSystemNotification({
+    companyId: params.companyId,
+    category: "payroll",
+    severity: "info",
+    title: "Payslip Broadcast Sent",
+    message: `Sent notice for ${params.payrollPeriodName} to ${record.recipientCount} recipient(s).`,
+    actionPath: "/dashboard",
+    actorName: params.sentByName,
+  });
+  return record;
 }

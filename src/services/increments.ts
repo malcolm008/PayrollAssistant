@@ -1,4 +1,5 @@
 import { supabase } from "../lib/supabase";
+import { logSystemNotification } from "./notificationLogger";
 import type {
   IncrementEmployee,
   IncrementKind,
@@ -330,7 +331,17 @@ export async function submitSalaryIncrementBatch(params: {
   ).map(mapItem);
 
   if (!applyImmediately) {
-    return mapBatch(insertedBatch, mappedItems);
+    const pendingBatch = mapBatch(insertedBatch, mappedItems);
+    void logSystemNotification({
+      companyId,
+      category: "increment",
+      severity: "action",
+      title: `${pendingBatch.kind === "global" ? "Global" : "Individual"} Increment Pending Approval`,
+      message: `${pendingBatch.affectedCount} employee(s), effective ${pendingBatch.effectiveDate}.`,
+      actionPath: "/dashboard",
+      actorName: submittedByName,
+    });
+    return pendingBatch;
   }
 
   const { data: appliedData, error: rpcError } = await supabase.rpc(
@@ -342,7 +353,20 @@ export async function submitSalaryIncrementBatch(params: {
   );
 
   if (rpcError) throw new Error(rpcError.message);
-  return mapBatch(appliedData as unknown as SalaryIncrementBatchRow, mappedItems);
+  const appliedBatch = mapBatch(
+    appliedData as unknown as SalaryIncrementBatchRow,
+    mappedItems,
+  );
+  void logSystemNotification({
+    companyId,
+    category: "increment",
+    severity: "success",
+    title: `${appliedBatch.kind === "global" ? "Global" : "Individual"} Increment Applied`,
+    message: `Applied immediately to ${appliedBatch.affectedCount} employee(s) (effective ${appliedBatch.effectiveDate}).`,
+    actionPath: "/dashboard",
+    actorName: submittedByName,
+  });
+  return appliedBatch;
 }
 
 export async function approveSalaryIncrementBatch(
@@ -356,7 +380,20 @@ export async function approveSalaryIncrementBatch(
   });
 
   if (error) throw new Error(error.message);
-  return mapBatch(data as unknown as SalaryIncrementBatchRow, existingItems);
+  const batch = mapBatch(
+    data as unknown as SalaryIncrementBatchRow,
+    existingItems,
+  );
+  void logSystemNotification({
+    companyId: batch.companyId,
+    category: "increment",
+    severity: "success",
+    title: "Salary Increment Batch Approved",
+    message: `${batch.affectedCount} employee salary adjustment(s) effective ${batch.effectiveDate}.`,
+    actionPath: "/dashboard",
+    actorName: reviewerName,
+  });
+  return batch;
 }
 
 export async function rejectSalaryIncrementBatch(
@@ -372,5 +409,18 @@ export async function rejectSalaryIncrementBatch(
   });
 
   if (error) throw new Error(error.message);
-  return mapBatch(data as unknown as SalaryIncrementBatchRow, existingItems);
+  const batch = mapBatch(
+    data as unknown as SalaryIncrementBatchRow,
+    existingItems,
+  );
+  void logSystemNotification({
+    companyId: batch.companyId,
+    category: "increment",
+    severity: "warning",
+    title: "Salary Increment Batch Rejected",
+    message: `${batch.affectedCount} employee increment proposal rejected${reason ? `: ${reason}` : "."}`,
+    actionPath: "/dashboard",
+    actorName: reviewerName,
+  });
+  return batch;
 }

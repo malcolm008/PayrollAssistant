@@ -10,6 +10,7 @@ export const MONTHS = [
 
 export interface PayrollPeriod {
   id: string;
+  companyId: string;
   periodCode: string;
   name: string;
   frequency: PayrollPeriodFrequency;
@@ -24,6 +25,7 @@ export interface PayrollPeriod {
 }
 
 export interface PayrollPeriodDraft {
+  companyId: string;
   periodCode: string;
   name: string;
   frequency: PayrollPeriodFrequency;
@@ -53,6 +55,7 @@ export function buildMonthlyPeriodDraft(
     payFrequency?: PayFrequency;
     payDay?: number;
     cutOffDay?: number;
+    companyId?: string;
   },
 ): PayrollPeriodDraft {
   const daysInMonth = new Date(year, month + 1, 0).getDate();
@@ -66,6 +69,7 @@ export function buildMonthlyPeriodDraft(
       : endDate;
 
   return {
+    companyId:       options?.companyId || "",
     periodCode:      `PER-${year}${pad2(month + 1)}`,
     name:            `${MONTHS[month]} ${year}`,
     frequency,

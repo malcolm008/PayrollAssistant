@@ -1,4 +1,5 @@
 import { supabase } from "../lib/supabase";
+import { logSystemNotification } from "./notificationLogger";
 import type {
   CalendarDay,
   LeaveApplicationRecord,
@@ -158,7 +159,16 @@ export async function createLeaveApplicationRow(
     .single();
 
   if (error) throw new Error(error.message);
-  return mapApplication(data as unknown as LeaveApplicationRow);
+  const record = mapApplication(data as unknown as LeaveApplicationRow);
+  void logSystemNotification({
+    companyId,
+    category: "leave",
+    severity: "action",
+    title: "Leave Application Submitted",
+    message: `${record.leaveTypeName} request for ${record.days} day(s) (${record.fromDate} to ${record.toDate}) awaits review.`,
+    actionPath: "/dashboard",
+  });
+  return record;
 }
 
 export async function updateLeaveApplicationStatusRow(
@@ -195,5 +205,20 @@ export async function updateLeaveApplicationStatusRow(
     .single();
 
   if (error) throw new Error(error.message);
-  return mapApplication(data as unknown as LeaveApplicationRow);
+  const updated = mapApplication(data as unknown as LeaveApplicationRow);
+  void logSystemNotification({
+    companyId,
+    category: "leave",
+    severity:
+      status === "Approved"
+        ? "success"
+        : status === "Rejected"
+          ? "warning"
+          : "info",
+    title: `Leave Application ${status}`,
+    message: `${updated.leaveTypeName} (${updated.fromDate} to ${updated.toDate}) was ${status.toLowerCase()}.`,
+    actionPath: "/dashboard",
+    actorName: metadata?.reviewedByName,
+  });
+  return updated;
 }

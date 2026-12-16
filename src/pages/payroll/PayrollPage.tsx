@@ -103,7 +103,7 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
   const { settings: timeSettings } = useTimeSettings();
   const { paymentVariables } = usePaymentVaribles();
   const { variablesOf } = usePayrollVariableSets();
-  const { paymentMethods } = usePaymentMethod();
+  const { paymentMethods } = usePaymentMethods();
   const { accounts: bankAccounts } = useCompanyBankAccounts();
   const { advances: contextAdvances } = useAdvances();
 
@@ -254,7 +254,7 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
       return calculatePeriodPayroll({
         period: {
           id: "",
-          companyId,
+          companyId: "",
           periodCode: "",
           name: "Not set",
           frequency: "Monthly",
@@ -265,6 +265,7 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
           status: "Open",
           notes: "",
           createdAt: "",
+          updatedAt: "",
         },
         registrations: [],
         employees: [],
@@ -581,9 +582,6 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-text)]">
             Payroll Workspace
           </h1>
-          <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-            Computes Basic Salary, Increments, Payment Variables, Overtime, Pension, Provident Fund, Progressive PAYE, Advances, WCF &amp; SDL.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
@@ -664,7 +662,7 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
                 </h2>
                 {effectivePeriod && (
                   <span className="text-xs text-[var(--color-text-muted)]">
-                    {effectivePeriod.startDate} → {effectivePeriod.endDate} · Pay
+                    {effectivePeriod.startDate} → {effectivePeriod.endDate}   ·   Pay
                     Date {effectivePeriod.paymentDate}
                   </span>
                 )}
@@ -771,38 +769,29 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
         <SummaryCard
           label="Registered Employees"
           value={String(totals.employeeCount)}
-          description={
-            totals.onHoldCount > 0
-              ? `${totals.onHoldCount} on hold / suspended`
-              : "All active for disbursement"
-          }
           icon={<Users size={17} />}
         />
         <SummaryCard
           label="Gross Payroll"
           value={formatMoney(totals.totalGrossPay)}
-          description={`Basic ${formatMoney(totals.totalBasicSalary)}`}
           icon={<ArrowUpRight size={17} />}
           iconClass="text-[var(--color-success)] bg-[var(--color-success)]/10"
         />
         <SummaryCard
           label="Employee Deductions"
           value={formatMoney(totals.totalDeductions)}
-          description={`PAYE ${formatMoney(totals.totalPaye)} · Pen ${formatMoney(totals.totalPensionEmployee)}`}
           icon={<ArrowDownRight size={17} />}
           iconClass="text-[var(--color-danger)] bg-[var(--color-danger)]/10"
         />
         <SummaryCard
           label="Net Payable"
           value={formatMoney(totals.totalNetPay)}
-          description="Take-home pay"
           icon={<Check size={17} />}
           iconClass="text-[var(--color-brand)] bg-[var(--color-brand-soft)]"
         />
         <SummaryCard
           label="Employer Cost (CTC)"
           value={formatMoney(totals.totalEmployerCost)}
-          description={`Er Pen ${formatMoney(totals.totalEmployerPension)} · WCF+SDL ${formatMoney(totals.totalEmployerWcf + totals.totalEmployerSdl)}`}
           icon={<Settings2 size={17} />}
         />
       </div>
@@ -1267,10 +1256,6 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
             <h3 className="text-base font-semibold text-[var(--color-text)]">
               Process Payroll for {effectivePeriod?.name}
             </h3>
-            <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-              Saves a permanent calculation snapshot and payslips for{" "}
-              {totals.employeeCount} registered employee(s).
-            </p>
 
             <div className="mt-4 space-y-2 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-4 text-xs">
               <div className="flex justify-between">
@@ -1354,13 +1339,11 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
 function SummaryCard({
   label,
   value,
-  description,
   icon,
   iconClass = "text-[var(--color-brand)] bg-[var(--color-brand-soft)]",
 }: {
   label: string;
   value: string;
-  description: string;
   icon: ReactNode;
   iconClass?: string;
 }) {
@@ -1373,9 +1356,6 @@ function SummaryCard({
           </p>
           <p className="mt-2 truncate text-lg font-semibold tabular-nums text-[var(--color-text)]">
             {value}
-          </p>
-          <p className="mt-1.5 truncate text-[10px] text-[var(--color-text-muted)]">
-            {description}
           </p>
         </div>
 

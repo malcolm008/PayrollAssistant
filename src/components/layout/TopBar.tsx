@@ -1,9 +1,31 @@
-import { Bell, Building2, ChevronDown, LogOut, Search } from "lucide-react";
+import {
+  Banknote,
+  Bell,
+  Building2,
+  CalendarClock,
+  CheckCheck,
+  ChevronDown,
+  Clock,
+  FileBarChart2,
+  LogOut,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  TrendingUp,
+  Users,
+  Wallet,
+} from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ROLES } from "../../data/roles";
 import { useAuth } from "../../hooks/useAuth";
+import { useNotifications } from "../../hooks/useNotifications";
 import { getInitials } from "../../lib/utils";
+import type {
+  NotificationCategory,
+  PendingReviewItem,
+  SystemNotificationRecord,
+} from "../../types/notification";
 
 interface TopBarProps {
   sidebarCollapsed: boolean;
@@ -14,23 +36,44 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
   const navigate = useNavigate();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifTab, setNotifTab] = useState<"review" | "activity">("review");
   const [signingOut, setSigningOut] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
+
+  const {
+    notifications,
+    pendingReviews,
+    loading: notifLoading,
+    unreadActivityCount,
+    actionableReviewCount,
+    totalBadgeCount,
+    refresh: refreshNotifications,
+    markRead,
+    markAllRead,
+  } = useNotifications();
 
   const initials = getInitials(user?.name);
   const roleLabel = user ? ROLES[user.role]?.label ?? user.role : "";
 
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!menuOpen && !notifOpen) return;
 
     const handleClickOutside = (event: MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
         setMenuOpen(false);
       }
+      if (notifRef.current && !notifRef.current.contains(event.target as Node)) {
+        setNotifOpen(false);
+      }
     };
 
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setMenuOpen(false);
+      if (event.key === "Escape") {
+        setMenuOpen(false);
+        setNotifOpen(false);
+      }
     };
 
     document.addEventListener("mousedown", handleClickOutside);
@@ -39,7 +82,7 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
       document.removeEventListener("mousedown", handleClickOutside);
       window.removeEventListener("keydown", handleEscape);
     };
-  }, [menuOpen]);
+  }, [menuOpen, notifOpen]);
 
   const handleSignOut = async () => {
     setSigningOut(true);
@@ -86,14 +129,160 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
           )}
 
           {/* Notifications */}
-          <button
-            className="relative flex h-10 w-10 items-center justify-center rounded-lg border border-transparent text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-border-strong)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
-            aria-label="Notifications"
-          >
-            <Bell size={19} strokeWidth={1.8} />
+          <div className="relative" ref={notifRef}>
+            <button
+              type="button"
+              onClick={() => {
+                const next = !notifOpen;
+                setNotifOpen(next);
+                setMenuOpen(false);
+                if (next) {
+                  if (pendingReviews.length === 0 && notifications.length > 0) {
+                    setNotifTab("activity");
+                  }
+                  void refreshNotifications();
+                }
+              }}
+              aria-expanded={notifOpen}
+              aria-label="Notifications"
+              className={`relative flex h-10 w-10 items-center justify-center rounded-lg border transition-colors ${
+                notifOpen
+                  ? "border-[var(--color-brand)] bg-[var(--color-brand-soft)] text-[var(--color-brand)]"
+                  : "border-transparent text-[var(--color-text-secondary)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+              }`}
+            >
+              <Bell size={19} strokeWidth={1.8} />
 
-            <span className="absolute right-2.5 top-2 h-1.5 w-1.5 rounded-full bg-[var(--color-brand)]" />
-          </button>
+              {totalBadgeCount > 0 && (
+                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--color-brand)] px-1 text-[10px] font-bold text-white shadow-sm">
+                  {totalBadgeCount > 99 ? "99+" : totalBadgeCount}
+                </span>
+              )}
+            </button>
+
+            {notifOpen && (
+              <div className="absolute right-0 mt-2 w-[390px] max-w-[92vw] overflow-hidden rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] shadow-2xl">
+                <div className="flex items-center justify-between border-b border-[var(--color-border)] px-4 py-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[var(--color-text)]">
+                      Notifications & Approvals
+                    </h3>
+                    <p className="text-[11px] text-[var(--color-text-muted)]">
+                      {actionableReviewCount > 0
+                        ? `${actionableReviewCount} item(s) awaiting your review`
+                        : "Real-time workspace activity and task alerts"}
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-1">
+                    {unreadActivityCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => void markAllRead()}
+                        title="Mark all activity as read"
+                        className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-[var(--color-brand)] transition-colors hover:bg-[var(--color-surface-hover)]"
+                      >
+                        <CheckCheck size={13} />
+                        Mark read
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void refreshNotifications()}
+                      title="Refresh notifications"
+                      className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+                    >
+                      <RefreshCw
+                        size={13}
+                        className={notifLoading ? "animate-spin" : ""}
+                      />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Tabs */}
+                <div className="grid grid-cols-2 border-b border-[var(--color-border)] bg-[var(--color-surface-hover)] p-1">
+                  <button
+                    type="button"
+                    onClick={() => setNotifTab("review")}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors ${
+                      notifTab === "review"
+                        ? "bg-[var(--color-surface)] text-[var(--color-text)] shadow-sm"
+                        : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                    }`}
+                  >
+                    <span>Needs Review</span>
+                    {pendingReviews.length > 0 && (
+                      <span
+                        className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                          actionableReviewCount > 0
+                            ? "bg-[var(--color-warning-soft)] text-[var(--color-warning)]"
+                            : "bg-[var(--color-border)] text-[var(--color-text-secondary)]"
+                        }`}
+                      >
+                        {pendingReviews.length}
+                      </span>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setNotifTab("activity")}
+                    className={`flex items-center justify-center gap-1.5 rounded-lg py-1.5 text-xs font-medium transition-colors ${
+                      notifTab === "activity"
+                        ? "bg-[var(--color-surface)] text-[var(--color-text)] shadow-sm"
+                        : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                    }`}
+                  >
+                    <span>Activity Feed</span>
+                    {unreadActivityCount > 0 && (
+                      <span className="rounded-full bg-[var(--color-brand-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-brand)]">
+                        {unreadActivityCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                <div className="max-h-[360px] overflow-y-auto divide-y divide-[var(--color-border)]">
+                  {notifTab === "review" ? (
+                    pendingReviews.length === 0 ? (
+                      <div className="px-4 py-10 text-center text-xs text-[var(--color-text-muted)]">
+                        No pending requests require review right now.
+                      </div>
+                    ) : (
+                      pendingReviews.map((item) => (
+                        <PendingReviewRow
+                          key={item.id}
+                          item={item}
+                          onSelect={() => {
+                            setNotifOpen(false);
+                            navigate(item.actionPath);
+                          }}
+                        />
+                      ))
+                    )
+                  ) : notifications.length === 0 ? (
+                    <div className="px-4 py-10 text-center text-xs text-[var(--color-text-muted)]">
+                      No recorded activity notifications yet. Actions such as
+                      payroll runs, approvals, leave requests, and report
+                      exports will appear here.
+                    </div>
+                  ) : (
+                    notifications.map((item) => (
+                      <ActivityNotificationRow
+                        key={item.id}
+                        item={item}
+                        onSelect={() => {
+                          if (!item.read) void markRead(item.id);
+                          setNotifOpen(false);
+                          if (item.actionPath) navigate(item.actionPath);
+                        }}
+                      />
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
 
           <div className="h-7 w-px bg-[var(--color-border-strong)]" />
 
@@ -165,5 +354,150 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
         </div>
       </div>
     </header>
+  );
+}
+
+function getCategoryIcon(category: NotificationCategory) {
+  switch (category) {
+    case "payroll":
+      return Banknote;
+    case "leave":
+      return CalendarClock;
+    case "advance":
+      return Wallet;
+    case "increment":
+      return TrendingUp;
+    case "employee":
+      return Users;
+    case "attendance":
+      return Clock;
+    case "report":
+      return FileBarChart2;
+    case "settings":
+      return ShieldAlert;
+    default:
+      return Bell;
+  }
+}
+
+function formatRelativeTime(iso: string): string {
+  const ts = new Date(iso).getTime();
+  if (!Number.isFinite(ts)) return iso;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return "Just now";
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `${diffDay}d ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+function PendingReviewRow({
+  item,
+  onSelect,
+}: {
+  item: PendingReviewItem;
+  onSelect: () => void;
+}) {
+  const category: NotificationCategory =
+    item.taskType === "leave"
+      ? "leave"
+      : item.taskType === "advance"
+        ? "advance"
+        : item.taskType === "increment"
+          ? "increment"
+          : "payroll";
+  const Icon = getCategoryIcon(category);
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
+    >
+      <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-warning-soft)] text-[var(--color-warning)]">
+        <Icon size={15} />
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+            {item.categoryLabel}
+          </span>
+          <span
+            className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+              item.authorizedToApprove
+                ? "bg-[var(--color-brand-soft)] text-[var(--color-brand)]"
+                : "bg-[var(--color-surface-hover)] text-[var(--color-text-muted)]"
+            }`}
+          >
+            {item.authorizedToApprove ? "Review / Approve" : "Pending Manager"}
+          </span>
+        </div>
+        <p className="mt-0.5 truncate text-xs font-semibold text-[var(--color-text)]">
+          {item.title}
+        </p>
+        <p className="truncate text-[11px] text-[var(--color-text-secondary)]">
+          {item.subtitle}
+        </p>
+      </div>
+    </button>
+  );
+}
+
+function ActivityNotificationRow({
+  item,
+  onSelect,
+}: {
+  item: SystemNotificationRecord;
+  onSelect: () => void;
+}) {
+  const Icon = getCategoryIcon(item.category);
+  const badgeTone =
+    item.severity === "success"
+      ? "bg-[var(--color-success-soft)] text-[var(--color-success)]"
+      : item.severity === "warning" || item.severity === "action"
+        ? "bg-[var(--color-warning-soft)] text-[var(--color-warning)]"
+        : "bg-[var(--color-brand-soft)] text-[var(--color-brand)]";
+
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className={`flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--color-surface-hover)] ${
+        !item.read ? "bg-[var(--color-brand-soft)]/30" : ""
+      }`}
+    >
+      <div
+        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${badgeTone}`}
+      >
+        <Icon size={15} />
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center justify-between gap-2">
+          <p className="truncate text-xs font-semibold text-[var(--color-text)]">
+            {item.title}
+          </p>
+          <span className="shrink-0 text-[10px] text-[var(--color-text-muted)]">
+            {formatRelativeTime(item.createdAt)}
+          </span>
+        </div>
+        <p className="mt-0.5 line-clamp-2 text-[11px] text-[var(--color-text-secondary)]">
+          {item.message}
+        </p>
+        {item.actorName && (
+          <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">
+            By {item.actorName}
+          </p>
+        )}
+      </div>
+
+      {!item.read && (
+        <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[var(--color-brand)]" />
+      )}
+    </button>
   );
 }

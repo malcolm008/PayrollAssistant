@@ -292,17 +292,15 @@ export async function fetchAttendanceLogsByDate(
   return ((data ?? []) as unknown as AttendanceLogRow[]).map(mapLog);
 }
 
-export async function fetchAttendanceLogsForEmployeeRange(
+export async function fetchAttendanceLogsForRange(
   companyId: string,
-  employeeId: string,
-  fromDate?: string,
-  toDate?: string,
+  fromDate: string,
+  toDate: string,
 ): Promise<AttendanceLogRecord[]> {
   let query = supabase
     .from("attendance_logs")
     .select(LOG_COLUMNS)
     .eq("company_id", companyId)
-    .eq("employee_id", employeeId)
     .order("attendance_date", { ascending: true });
 
   if (fromDate) query = query.gte("attendance_date", fromDate);

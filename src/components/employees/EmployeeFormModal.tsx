@@ -1,6 +1,7 @@
 import {
   BriefcaseBusiness,
   Check,
+  ChevronDown,
   ClockFading,
   Home,
   IdCard,
@@ -10,8 +11,9 @@ import {
   UserPen,
   X,
 } from "lucide-react";
-import { useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
+import { useCompany } from "../../hooks/useCompany";
 import type { Employee, Gender } from "../../types/employees";
 
 interface EmployeeFormModalProps {
@@ -125,6 +127,32 @@ export default function EmployeeFormModal({
   onSubmit,
 }: EmployeeFormModalProps) {
   const isEditing = Boolean(employee);
+  const { departments, jobTitles, employmentTypes } = useCompany();
+
+  const departmentOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(departments.map((d) => d.name.trim()).filter(Boolean)),
+      ).sort((a, b) => a.localeCompare(b)),
+    [departments],
+  );
+
+  const jobTitleOptions = useMemo(
+    () =>
+      Array.from(
+        new Set(jobTitles.map((j) => j.name.trim()).filter(Boolean)),
+      ).sort((a, b) => a.localeCompare(b)),
+    [jobTitles],
+  );
+
+  const employmentTypeOptions = useMemo(() => {
+    const defaults = ["Full Time", "Part Time", "Contract", "Temporary"];
+    const merged = new Set([
+      ...defaults,
+      ...employmentTypes.map((t) => t.name.trim()).filter(Boolean),
+    ]);
+    return Array.from(merged);
+  }, [employmentTypes]);
 
   const [form, setForm] = useState<FormState>(() =>
     employee
@@ -348,10 +376,11 @@ export default function EmployeeFormModal({
                     className={inputClass}
                     disabled={saving}
                   >
-                    <option>Full Time</option>
-                    <option>Part Time</option>
-                    <option>Contract</option>
-                    <option>Temporary</option>
+                    {employmentTypeOptions.map((option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ))}
                   </select>
                 </Field>
 
@@ -366,11 +395,12 @@ export default function EmployeeFormModal({
                 </Field>
 
                 <Field label="Department" required>
-                  <input
+                  <LookupComboInput
                     value={form.department}
-                    onChange={(e) => update("department", e.target.value)}
-                    placeholder=""
-                    className={inputClass}
+                    onChange={(val) => update("department", val)}
+                    options={departmentOptions}
+                    placeholder="Select or type department..."
+                    emptyLabel="No departments configured in table yet — type manually."
                     disabled={saving}
                   />
                 </Field>
@@ -386,11 +416,12 @@ export default function EmployeeFormModal({
                 </Field>
 
                 <Field label="Job Title" required>
-                  <input
+                  <LookupComboInput
                     value={form.jobTitle}
-                    onChange={(e) => update("jobTitle", e.target.value)}
-                    placeholder=""
-                    className={inputClass}
+                    onChange={(val) => update("jobTitle", val)}
+                    options={jobTitleOptions}
+                    placeholder="Select or type job title..."
+                    emptyLabel="No job titles configured in table yet — type manually."
                     disabled={saving}
                   />
                 </Field>
@@ -665,5 +696,150 @@ function Field({
 
       {children}
     </label>
+  );
+}
+
+function LookupComboInput({
+  value,
+  onChange,
+  options,
+  placeholder,
+  emptyLabel,
+  disabled,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  options: string[];
+  placeholder: string;
+  emptyLabel: string;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [showAllOnFocus, setShowAllOnFocus] = useState(true);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const handlePointerDown = (event: MouseEvent) => {
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(event.target as Node)
+      ) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
+  }, []);
+
+  const filtered = useMemo(() => {
+    const needle = value.trim().toLowerCase();
+    if (showAllOnFocus || !needle) return options;
+    return options.filter((opt) => opt.toLowerCase().includes(needle));
+  }, [options, showAllOnFocus, value]);
+
+  const trimmed = value.trim();
+  const hasExactMatch = options.some(
+    (opt) => opt.toLowerCase() === trimmed.toLowerCase(),
+  );
+
+  return (
+    <div ref={containerRef} className="relative">
+      <div className="relative">
+        <input
+          type="text"
+          value={value}
+          onFocus={() => {
+            setShowAllOnFocus(true);
+            setOpen(true);
+          }}
+          onChange={(e) => {
+            setShowAllOnFocus(false);
+            onChange(e.target.value);
+            setOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              setOpen(false);
+            } else if (e.key === "ArrowDown") {
+              setOpen(true);
+            }
+          }}
+          placeholder={placeholder}
+          disabled={disabled}
+          className={`${inputClass} pr-9`}
+        />
+
+        <button
+          type="button"
+          tabIndex={-1}
+          disabled={disabled}
+          onMouseDown={(e) => {
+            e.preventDefault();
+            if (disabled) return;
+            setShowAllOnFocus(true);
+            setOpen((prev) => !prev);
+          }}
+          aria-label="Toggle lookup options"
+          className="absolute inset-y-0 right-0 flex w-8 items-center justify-center text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-text)]"
+        >
+          <ChevronDown
+            size={15}
+            className={`transition-transform ${open ? "rotate-180" : ""}`}
+          />
+        </button>
+      </div>
+
+      {open && !disabled && (
+        <div className="absolute left-0 right-0 top-full z-40 mt-1.5 max-h-52 overflow-y-auto rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-1 shadow-2xl">
+          {filtered.length > 0 ? (
+            filtered.map((option) => {
+              const selected = option.toLowerCase() === trimmed.toLowerCase();
+              return (
+                <button
+                  key={option}
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onChange(option);
+                    setOpen(false);
+                  }}
+                  className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs transition-colors ${
+                    selected
+                      ? "bg-[var(--color-brand-soft)] font-semibold text-[var(--color-brand)]"
+                      : "text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
+                  }`}
+                >
+                  <span className="truncate">{option}</span>
+                  {selected && <Check size={13} className="shrink-0" />}
+                </button>
+              );
+            })
+          ) : (
+            <p className="px-3 py-2 text-[11px] text-[var(--color-text-muted)]">
+              {options.length === 0
+                ? emptyLabel
+                : "No table match — keep typing to use a custom value."}
+            </p>
+          )}
+
+          {trimmed && !hasExactMatch && (
+            <button
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onChange(trimmed);
+                setOpen(false);
+              }}
+              className="mt-1 flex w-full items-center justify-between border-t border-[var(--color-border)] px-3 py-2 text-left text-xs font-medium text-[var(--color-brand)] hover:bg-[var(--color-surface-hover)]"
+            >
+              <span>Use custom value: &ldquo;{trimmed}&rdquo;</span>
+              <span className="text-[10px] uppercase tracking-wider text-[var(--color-text-muted)]">
+                Manual
+              </span>
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   );
 }

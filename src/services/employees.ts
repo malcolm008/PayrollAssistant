@@ -1,4 +1,5 @@
 import { supabase } from "../lib/supabase";
+import { logSystemNotification } from "./notificationLogger";
 import type {
   Employee,
   EmployeeAllowance,
@@ -161,7 +162,16 @@ export async function createEmployeeRow(
     .single();
 
   raiseError(error);
-  return mapRow(data as unknown as EmployeeRow);
+  const created = mapRow(data as unknown as EmployeeRow);
+  void logSystemNotification({
+    companyId,
+    category: "employee",
+    severity: "success",
+    title: "New Employee Added",
+    message: `${created.name} ${created.surname} (${created.employeeNumber}) — ${created.department || "No department"}.`,
+    actionPath: "/employees",
+  });
+  return created;
 }
 
 export async function updateEmployeeRow(
@@ -180,7 +190,16 @@ export async function updateEmployeeRow(
     .single();
 
   raiseError(error);
-  return mapRow(data as unknown as EmployeeRow);
+  const updated = mapRow(data as unknown as EmployeeRow);
+  void logSystemNotification({
+    companyId,
+    category: "employee",
+    severity: "info",
+    title: "Employee Profile Updated",
+    message: `${updated.name} ${updated.surname} (${updated.employeeNumber}) record was updated.`,
+    actionPath: "/employees",
+  });
+  return updated;
 }
 
 export async function deleteEmployeeRow(
@@ -194,4 +213,12 @@ export async function deleteEmployeeRow(
     .eq("company_id", companyId);
 
   raiseError(error);
+  void logSystemNotification({
+    companyId,
+    category: "employee",
+    severity: "warning",
+    title: "Employee Record Removed",
+    message: "An employee record was permanently deleted from the directory.",
+    actionPath: "/employees",
+  });
 }

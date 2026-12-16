@@ -68,9 +68,6 @@ export function StatutorySettingsModal({
               <h2 className="text-sm font-semibold text-[var(--color-text)]">
                 Statutory &amp; Payroll Calculation Parameters
               </h2>
-              <p className="text-[11px] text-[var(--color-text-muted)]">
-                Configure pension scheme rates, WCF, SDL, union dues, and tax/advance options
-              </p>
             </div>
           </div>
 
