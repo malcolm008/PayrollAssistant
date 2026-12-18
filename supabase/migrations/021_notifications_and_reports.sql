@@ -160,3 +160,15 @@ create policy "company_report_settings_update"
       or public.can_manage_employees()
     )
   );
+
+-- Report branding & signatory settings
+grant select, insert, update on public.company_report_settings to authenticated;
+grant all on public.company_report_settings to service_role;
+
+-- Notifications
+grant select, insert on public.system_notifications to authenticated;
+grant all on public.system_notifications to service_role;
+
+-- Per-user read receipts
+grant select, insert, delete on public.notification_reads to authenticated;
+grant all on public.notification_reads to service_role;

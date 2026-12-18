@@ -211,11 +211,6 @@ export default function ReportsPage() {
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-text)]">
             Reports & Compliance Statements
           </h1>
-          <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-            Generate live payroll registers, statutory deduction schedules,
-            attendance logs, and executive cost reports styled with your
-            company template.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-3">

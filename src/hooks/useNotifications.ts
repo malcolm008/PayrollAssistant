@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-import { useAuth } from "./useAuth";
+import { supabase } from "../lib/supabase";
 import {
   fetchPendingReviewItems,
   fetchSystemNotifications,
@@ -8,77 +8,130 @@ import {
   markNotificationRead,
   NOTIFICATIONS_UPDATED_EVENT,
 } from "../services/notifications";
+import type { User } from "../types/authTypes";
 import type {
+  NotificationCategory,
+  NotificationSeverity,
   PendingReviewItem,
   SystemNotificationRecord,
 } from "../types/notification";
+import { useAuth } from "./useAuth";
+
+interface RealtimeNotificationRow {
+  id: string;
+  company_id: string;
+  category: NotificationCategory;
+  severity: NotificationSeverity;
+  title: string;
+  message: string;
+  action_path: string | null;
+  actor_id: string | null;
+  actor_name: string | null;
+  target_roles: string[] | null;
+  created_at: string;
+}
+
+const SAFETY_REFRESH_MS = 5 * 60_000;
+
+function fromRealtimeRow(row: RealtimeNotificationRow): SystemNotificationRecord {
+  return {
+    id: row.id,
+    companyId: row.company_id,
+    category: row.category,
+    severity: row.severity,
+    title: row.title,
+    message: row.message,
+    actionPath: row.action_path ?? undefined,
+    actorId: row.actor_id ?? undefined,
+    actorName: row.actor_name ?? undefined,
+    targetRoles: row.target_roles ?? [],
+    createdAt: row.created_at,
+    read: false,
+  };
+}
 
 export function useNotifications() {
   const { user, company } = useAuth();
   const companyId = company?.id ?? user?.companyId ?? "";
   const userId = user?.id ?? "";
 
-  const [notifications, setNotifications] = useState<
-    SystemNotificationRecord[]
-  >([]);
+  // The latest user lives in a ref so the realtime channel is not rebuilt
+  // every time the auth object changes identity.
+  const userRef = useRef<User | null>(user);
+  useEffect(() => {
+    userRef.current = user;
+  }, [user]);
+
+  const [notifications, setNotifications] = useState<SystemNotificationRecord[]>([]);
   const [pendingReviews, setPendingReviews] = useState<PendingReviewItem[]>([]);
   const [loading, setLoading] = useState(false);
+  const [incoming, setIncoming] = useState<SystemNotificationRecord | null>(null);
+
+  const load = useCallback(async () => {
+    if (!companyId || !userId) return;
+    const [activity, pending] = await Promise.all([
+      fetchSystemNotifications(companyId, userId, 40),
+      fetchPendingReviewItems(companyId, userRef.current),
+    ]);
+    setNotifications(activity);
+    setPendingReviews(pending);
+  }, [companyId, userId]);
 
   const refresh = useCallback(async () => {
-    if (!companyId || !userId) return;
     setLoading(true);
     try {
-      const [activity, pending] = await Promise.all([
-        fetchSystemNotifications(companyId, userId, 40),
-        fetchPendingReviewItems(companyId, user),
-      ]);
-      setNotifications(activity);
-      setPendingReviews(pending);
+      await load();
+    } catch {
+      // Keep the last known state if the refresh fails
     } finally {
       setLoading(false);
     }
-  }, [companyId, userId, user]);
+  }, [load]);
 
+  // Live updates: a new row in system_notifications triggers a refresh
   useEffect(() => {
     if (!companyId || !userId) return;
-    let active = true;
 
-    const load = async () => {
-      try {
-        const [activity, pending] = await Promise.all([
-          fetchSystemNotifications(companyId, userId, 40),
-          fetchPendingReviewItems(companyId, user),
-        ]);
-        if (!active) return;
-        setNotifications(activity);
-        setPendingReviews(pending);
-      } catch {
-        // Non-fatal background refresh
-      }
+    const refreshQuietly = () => {
+      void load().catch(() => {});
     };
 
-    void load();
+    refreshQuietly();
 
-    const handleUpdated = () => {
-      void load();
-    };
-    const handleFocus = () => {
-      void load();
-    };
-    const interval = window.setInterval(() => {
-      void load();
-    }, 60_000);
+    const channel = supabase
+      .channel(`system-notifications-${companyId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "INSERT",
+          schema: "public",
+          table: "system_notifications",
+          filter: `company_id=eq.${companyId}`,
+        },
+        (payload) => {
+          const row = payload.new as RealtimeNotificationRow;
+          refreshQuietly();
+          // Only toast for actions by other people
+          if (row.actor_id !== userId) {
+            setIncoming(fromRealtimeRow(row));
+          }
+        },
+      )
+      .subscribe();
 
-    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, handleUpdated);
-    window.addEventListener("focus", handleFocus);
+    window.addEventListener(NOTIFICATIONS_UPDATED_EVENT, refreshQuietly);
+    window.addEventListener("focus", refreshQuietly);
+    const safety = window.setInterval(refreshQuietly, SAFETY_REFRESH_MS);
 
     return () => {
-      active = false;
-      window.clearInterval(interval);
-      window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, handleUpdated);
-      window.removeEventListener("focus", handleFocus);
+      void supabase.removeChannel(channel);
+      window.removeEventListener(NOTIFICATIONS_UPDATED_EVENT, refreshQuietly);
+      window.removeEventListener("focus", refreshQuietly);
+      window.clearInterval(safety);
     };
-  }, [companyId, userId, user]);
+  }, [companyId, userId, load]);
+
+  const dismissIncoming = useCallback(() => setIncoming(null), []);
 
   const markRead = useCallback(
     async (notificationId: string) => {
@@ -115,6 +168,8 @@ export function useNotifications() {
     unreadActivityCount,
     actionableReviewCount,
     totalBadgeCount,
+    incoming,
+    dismissIncoming,
     refresh,
     markRead,
     markAllRead,

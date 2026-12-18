@@ -153,7 +153,7 @@ export async function fetchPendingReviewItems(
   if (
     leaveRes.status === "fulfilled" &&
     (canApproveTask(user, "leave") ||
-      hasModuleAccess(user, "leave", "read"))
+      hasModuleAccess(user, "leave", 1))
   ) {
     const canApprove = canApproveTask(user, "leave");
     for (const app of leaveRes.value.applications) {
@@ -165,7 +165,7 @@ export async function fetchPendingReviewItems(
         categoryLabel: "Leave Request",
         title: `${empName} — ${app.leaveTypeName}`,
         subtitle: `${app.days} day(s) (${app.fromDate} to ${app.toDate})`,
-        actionPath: "/dashboard",
+        actionPath: "/dashboard?open=leave-workspace",
         createdAt: app.submittedAt || app.fromDate,
         authorizedToApprove: canApprove,
       });
@@ -175,7 +175,7 @@ export async function fetchPendingReviewItems(
   if (
     advanceRes.status === "fulfilled" &&
     (canApproveTask(user, "advance") ||
-      hasModuleAccess(user, "advances", "read"))
+      hasModuleAccess(user, "payroll", 1))
   ) {
     const canApprove = canApproveTask(user, "advance");
     for (const adv of advanceRes.value) {
@@ -196,7 +196,7 @@ export async function fetchPendingReviewItems(
   if (
     incrementRes.status === "fulfilled" &&
     (canApproveTask(user, "increment") ||
-      hasModuleAccess(user, "payroll", "read"))
+      hasModuleAccess(user, "payroll", 1))
   ) {
     const canApprove = canApproveTask(user, "increment");
     for (const batch of incrementRes.value) {
@@ -207,7 +207,9 @@ export async function fetchPendingReviewItems(
         categoryLabel: "Salary Increment",
         title: `${batch.kind === "global" ? "Global" : "Individual"} Increment (${batch.affectedCount} staff)`,
         subtitle: `Effective ${batch.effectiveDate} • Submitted by ${batch.submittedByName || "Payroll Officer"}`,
-        actionPath: "/dashboard",
+        actionPath: batch.kind === "global"
+          ? "/dashboard?open=global-increment"
+          : "/dashboard?open=individual-increment",
         createdAt: batch.createdAt,
         authorizedToApprove: canApprove,
       });
@@ -217,7 +219,7 @@ export async function fetchPendingReviewItems(
   if (
     payrollRes.status === "fulfilled" &&
     (canApproveTask(user, "payroll") ||
-      hasModuleAccess(user, "payroll", "read"))
+      hasModuleAccess(user, "payroll", 1))
   ) {
     const canApprove = canApproveTask(user, "payroll");
     for (const run of payrollRes.value) {
