@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 
-import Button from "../../components/ui/Button";
+import {Button} from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { useAuth } from "../../hooks/useAuth";
 import { useCompany } from "../../hooks/useCompany";
@@ -81,8 +81,8 @@ export default function ReportsPage() {
 
   const canCustomizeTemplate =
     isSystemAdmin(user) ||
-    hasModuleAccess(user, "payroll", "manage") ||
-    hasModuleAccess(user, "employees", "manage");
+    hasModuleAccess(user, "payroll", 2) ||
+    hasModuleAccess(user, "employees", 2);
 
   useEffect(() => {
     if (!companyId) return;

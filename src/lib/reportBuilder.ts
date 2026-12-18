@@ -557,7 +557,7 @@ export async function buildReportDocument(
         id: def.id,
         title: def.title,
         category: def.category,
-        subtitle: `${periodLabel} • Departmental Rollup (${deptSuffix})`,
+        subtitle: `${periodLabel} • ${deptSuffix}`,
         referenceCode,
         periodLabel,
         generatedAt: nowStr,
@@ -986,16 +986,16 @@ export async function buildReportDocument(
     if (def.id === "daily-attendance") {
       const targetDate =
         params.attendanceDate || new Date().toISOString().slice(0, 10);
-      const [dbLogs, deviceSnap] = await Promise.all([
-        fetchAttendanceLogsForRange(params.companyId, targetDate, targetDate).catch(
-          () => [],
-        ),
-        fetchDeviceAttendanceSnapshot(targetDate).catch(() => ({
-          records: [],
-          events: [],
-          online: false,
-        })),
-      ]);
+        const [dbLogs, deviceSnap] = await Promise.all([
+          fetchAttendanceLogsForRange(params.companyId, targetDate, targetDate).catch(
+            () => [],
+          ),
+          fetchDeviceAttendanceSnapshot(targetDate).catch(() => ({
+            ok: false,
+            records: [],
+            recentScans: [],
+          })),
+        ]);
 
       const merged = new Map<
         string,
@@ -1098,7 +1098,7 @@ export async function buildReportDocument(
         periodLabel: targetDate,
         generatedAt: nowStr,
         generatedBy: params.generatedBy,
-        dataSourceNote: deviceSnap.online
+        dataSourceNote: deviceSnap.ok
           ? "Live RFID Device API + Supabase Attendance Logs"
           : "Supabase Attendance Logs (RFID + Manual)",
         requiresOfficialSignoff: def.requiresOfficialSignoff,

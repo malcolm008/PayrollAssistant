@@ -18,7 +18,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import {
   GlobalIncrementModal,
   type IncrementEmployee,
@@ -189,6 +189,37 @@ export function DashboardPage() {
   const activePeriodName = activePeriod?.name ?? null;
 
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  useEffect(() => {
+    const target = searchParams.get("open");
+    if(!target) return;
+
+    const openers: Record<string, () => void> = {
+      "cost-centers": () => setShowCostCenters(true),
+      "gl-accounts": () => setShowGLAccounts(true),
+      "account-allocation": () => setShowAccountAllocation(true),
+      "leave-workspace": () => setShowLeaveWorkspace(true),
+      "payroll-config": () => setShowPayrollConfig(true),
+      "global-increment": () => setShowGlobalIncrement(true),
+      "individual-increment": () => setShowIndividualIncrement(true),
+      "pension-receipts": () => setShowPensionReceipts(true),
+      "payslip-broadcast": () => setShowPayslipBroadcast(true),
+      "payment-variables": () => setShowPaymentVariable(true),
+      "deduction-variables": () => setShowVariables(true),
+      "time-config": () => setShowTimeConfig(true),
+      "terminal-benefits": () => setShowTerminalConfig(true),
+      "company-config": () => setShowCompanyConfig(true),
+      "company-bank-accounts": () => setShowCompanyBankAccounts(true),
+      "payment-methods": () => setShowPaymentMethods(true),
+      "income-tax": () => setShowIncomeTax(true),
+      "system-users": () => setShowSystemUsers(true),
+      "approving-managers": () => setShowApprovingManagers(true),
+    };
+
+    openers[target]?.();
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   useEffect(() => {
     if (!companyId) return;

@@ -18,7 +18,7 @@ import { PayrollPage } from "../pages/payroll/PayrollPage";
 import { PayrollInputPage } from "../pages/payroll/PayrollInputPage";
 import { PayrollRegistrationPage } from "../pages/payroll/PayrollRegistrationPage";
 import { AttendancePage } from "../pages/attendance/AttendancePage";
-import { ReportsPage } from "../pages/reports/ReportsPage";
+import ReportsPage from "../pages/reports/ReportsPage";
 import { AdvancesPage } from "../pages/advances/AdvancesPage";
 import { AdvanceTypesPage } from "../pages/advances/AdvanceTypesPage";
 import { DeductionTypesPage } from "../pages/settings/payroll/deduction-types/DeductionTypesPage";

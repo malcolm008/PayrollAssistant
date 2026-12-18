@@ -8,6 +8,7 @@ import {
 } from "lucide-react";
 
 import { useMemo, useRef, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
@@ -41,7 +42,16 @@ export function EmployeesPage() {
 
   const [view, setView] = useState<View>("employees");
 
-  const [search, setSearch] = useState("");
+  const [searchParams] = useSearchParams();
+  const urlQuery = searchParams.get("q");
+  const [search, setSearch] = useState(() => urlQuery ?? "");
+  const [lastUrlQuery, setLastUrlQuery] = useState(urlQuery);
+
+  if (urlQuery !== lastUrlQuery) {
+    setLastUrlQuery(urlQuery);
+    if (urlQuery !== null) setSearch(urlQuery);
+  }
+
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("All");
   const [departmentFilter, setDepartmentFilter] = useState("All");
   const [employmentFilter, setEmploymentFilter] = useState("All");

@@ -9,11 +9,11 @@ import {
   FileBarChart2,
   LogOut,
   RefreshCw,
-  Search,
   ShieldAlert,
   TrendingUp,
   Users,
   Wallet,
+  type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -26,6 +26,7 @@ import type {
   PendingReviewItem,
   SystemNotificationRecord,
 } from "../../types/notification";
+import { GlobalSearch } from "../dashboard/globalSearch";
 
 interface TopBarProps {
   sidebarCollapsed: boolean;
@@ -103,18 +104,7 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
     >
       <div className="flex h-full items-center justify-between px-4 md:px-8">
         {/* Search */}
-        <div className="relative w-full max-w-md">
-          <Search
-            size={17}
-            className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[var(--color-text-muted)]"
-          />
-
-          <input
-            type="text"
-            placeholder="Search..."
-            className="h-10 w-full rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] pl-10 pr-4 text-sm text-[var(--color-text)] outline-none transition-all placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-brand)]/60 focus:ring-1 focus:ring-[var(--color-brand)]/20"
-          />
-        </div>
+        <GlobalSearch />
 
         {/* Right side */}
         <div className="ml-3 flex items-center gap-2 md:ml-6 md:gap-3">
@@ -357,27 +347,26 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
   );
 }
 
-function getCategoryIcon(category: NotificationCategory) {
-  switch (category) {
-    case "payroll":
-      return Banknote;
-    case "leave":
-      return CalendarClock;
-    case "advance":
-      return Wallet;
-    case "increment":
-      return TrendingUp;
-    case "employee":
-      return Users;
-    case "attendance":
-      return Clock;
-    case "report":
-      return FileBarChart2;
-    case "settings":
-      return ShieldAlert;
-    default:
-      return Bell;
-  }
+const CATEGORY_ICONS: Partial<Record<NotificationCategory, LucideIcon>> = {
+  payroll: Banknote,
+  leave: CalendarClock,
+  advance: Wallet,
+  increment: TrendingUp,
+  employee: Users,
+  attendance: Clock,
+  report: FileBarChart2,
+  settings: ShieldAlert,
+};
+
+function CategoryIcon({
+  category,
+  size = 15,
+}: {
+  category: NotificationCategory;
+  size?: number;
+}) {
+  const Icon = CATEGORY_ICONS[category] ?? Bell;
+  return <Icon size={size} />;
 }
 
 function formatRelativeTime(iso: string): string {
@@ -409,7 +398,6 @@ function PendingReviewRow({
         : item.taskType === "increment"
           ? "increment"
           : "payroll";
-  const Icon = getCategoryIcon(category);
 
   return (
     <button
@@ -418,7 +406,7 @@ function PendingReviewRow({
       className="flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
     >
       <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-warning-soft)] text-[var(--color-warning)]">
-        <Icon size={15} />
+        <CategoryIcon category={category} />
       </div>
 
       <div className="min-w-0 flex-1">
@@ -454,7 +442,6 @@ function ActivityNotificationRow({
   item: SystemNotificationRecord;
   onSelect: () => void;
 }) {
-  const Icon = getCategoryIcon(item.category);
   const badgeTone =
     item.severity === "success"
       ? "bg-[var(--color-success-soft)] text-[var(--color-success)]"
@@ -473,7 +460,7 @@ function ActivityNotificationRow({
       <div
         className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${badgeTone}`}
       >
-        <Icon size={15} />
+        <CategoryIcon category={item.category} />
       </div>
 
       <div className="min-w-0 flex-1">

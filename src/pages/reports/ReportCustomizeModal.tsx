@@ -128,12 +128,8 @@ export default function ReportCustomizeModal({
         <div className="flex items-center justify-between border-b border-[var(--color-border)] px-6 py-4">
           <div>
             <h2 className="text-lg font-semibold text-[var(--color-text)]">
-              Customize Company Report Template
+              Customize Report Template
             </h2>
-            <p className="text-xs text-[var(--color-text-muted)]">
-              Configure your company logo, header reference layout, statutory
-              identifiers, and required signatory blocks.
-            </p>
           </div>
           <button
             type="button"
@@ -156,9 +152,6 @@ export default function ReportCustomizeModal({
             <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-hover)] p-4">
               <p className="text-xs font-semibold text-[var(--color-text)]">
                 Company Logo
-              </p>
-              <p className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
-                Appears at the top-left of every report header & PDF export.
               </p>
 
               <div className="mt-3 flex h-28 items-center justify-center rounded-lg border border-dashed border-[var(--color-border-strong)] bg-white p-3">
@@ -387,10 +380,6 @@ export default function ReportCustomizeModal({
                 <h3 className="text-sm font-semibold text-[var(--color-text)]">
                   Required Personnel & Authorized Signatories
                 </h3>
-                <p className="text-xs text-[var(--color-text-muted)]">
-                  Included automatically on official statutory, payroll, and
-                  management reports to meet modern audit standards.
-                </p>
               </div>
               <Button
                 type="button"
