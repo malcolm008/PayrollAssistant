@@ -8,6 +8,7 @@ import type {
 
 interface PayrollPeriodRow {
   id: string;
+  company_id: string;
   period_code: string;
   name: string;
   frequency: PayrollPeriodFrequency;
@@ -23,6 +24,7 @@ interface PayrollPeriodRow {
 
 const COLUMNS = [
   "id",
+  "company_id",
   "period_code",
   "name",
   "frequency",
@@ -38,6 +40,7 @@ const COLUMNS = [
 
 const mapRow = (row: PayrollPeriodRow): PayrollPeriod => ({
   id:              row.id,
+  companyId:       row.company_id,
   periodCode:      row.period_code,
   name:            row.name,
   frequency:       row.frequency,

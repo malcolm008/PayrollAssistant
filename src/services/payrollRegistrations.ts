@@ -44,21 +44,7 @@ export async function fetchPayrollRegistrations(
     .order("registered_at", { ascending: false });
 
   if (error) throw new Error(error.message);
-  const created = ((data ?? []) as unknown as PayrollRegistrationRow[]).map(
-    mapRow,
-  );
-  if (created.length > 0) {
-    void logSystemNotification({
-      companyId,
-      category: "payroll",
-      severity: "info",
-      title: "Employees Registered to Payroll",
-      message: `${created.length} employee(s) registered for the selected payroll period.`,
-      actionPath: "/payroll/register",
-      actorId: registeredBy,
-    });
-  }
-  return created;
+  return ((data ?? []) as unknown as PayrollRegistrationRow[]).map(mapRow);
 }
 
 /**
@@ -91,21 +77,7 @@ export async function registerEmployeesBatch(
     .select(COLUMNS);
 
   if (error) throw new Error(error.message);
-  const created = ((data ?? []) as unknown as PayrollRegistrationRow[]).map(
-    mapRow,
-  );
-  if (created.length > 0) {
-    void logSystemNotification({
-      companyId,
-      category: "payroll",
-      severity: "info",
-      title: "Employees Registered to Payroll",
-      message: `${created.length} employee(s) registered for the selected payroll period.`,
-      actionPath: "/payroll/register",
-      actorId: registeredBy,
-    });
-  }
-  return created;
+  return ((data ?? []) as unknown as PayrollRegistrationRow[]).map(mapRow);
 }
 
 /**

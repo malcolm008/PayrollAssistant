@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import {
+  dispatchBrowserNotification,
+  playSubtleNotificationTone,
+  shouldNotifyForCategory,
+} from "../lib/browserNotifications";
 import { supabase } from "../lib/supabase";
+import {
+  fetchNotificationPreferences,
+  NOTIF_PREFS_UPDATED_EVENT,
+  readCachedNotificationPreferences,
+} from "../services/notificationPreferences";
 import {
   fetchPendingReviewItems,
   fetchSystemNotifications,
@@ -15,6 +25,10 @@ import type {
   PendingReviewItem,
   SystemNotificationRecord,
 } from "../types/notification";
+import {
+  DEFAULT_NOTIFICATION_PREFERENCES,
+  type NotificationPreferences,
+} from "../types/notificationSettings";
 import { useAuth } from "./useAuth";
 
 interface RealtimeNotificationRow {
@@ -50,22 +64,49 @@ function fromRealtimeRow(row: RealtimeNotificationRow): SystemNotificationRecord
   };
 }
 
-export function useNotifications() {
+export function useNotifications(onNavigate?: (path: string) => void) {
   const { user, company } = useAuth();
   const companyId = company?.id ?? user?.companyId ?? "";
   const userId = user?.id ?? "";
 
-  // The latest user lives in a ref so the realtime channel is not rebuilt
-  // every time the auth object changes identity.
   const userRef = useRef<User | null>(user);
+  const onNavigateRef = useRef(onNavigate);
+  const prefsRef = useRef<NotificationPreferences>(
+    DEFAULT_NOTIFICATION_PREFERENCES,
+  );
+  const notifiedIdsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     userRef.current = user;
   }, [user]);
+
+  useEffect(() => {
+    onNavigateRef.current = onNavigate;
+  }, [onNavigate]);
 
   const [notifications, setNotifications] = useState<SystemNotificationRecord[]>([]);
   const [pendingReviews, setPendingReviews] = useState<PendingReviewItem[]>([]);
   const [loading, setLoading] = useState(false);
   const [incoming, setIncoming] = useState<SystemNotificationRecord | null>(null);
+
+  useEffect(() => {
+    if (!userId) return;
+    prefsRef.current = readCachedNotificationPreferences(userId);
+    void fetchNotificationPreferences(userId)
+      .then((loaded) => {
+        prefsRef.current = loaded;
+      })
+      .catch(() => {});
+
+    const handlePrefsUpdate = () => {
+      prefsRef.current = readCachedNotificationPreferences(userId);
+    };
+
+    window.addEventListener(NOTIF_PREFS_UPDATED_EVENT, handlePrefsUpdate);
+    return () => {
+      window.removeEventListener(NOTIF_PREFS_UPDATED_EVENT, handlePrefsUpdate);
+    };
+  }, [userId]);
 
   const load = useCallback(async () => {
     if (!companyId || !userId) return;
@@ -88,7 +129,7 @@ export function useNotifications() {
     }
   }, [load]);
 
-  // Live updates: a new row in system_notifications triggers a refresh
+  // Live updates: a new row in system_notifications triggers refresh + OS browser notifications
   useEffect(() => {
     if (!companyId || !userId) return;
 
@@ -111,9 +152,41 @@ export function useNotifications() {
         (payload) => {
           const row = payload.new as RealtimeNotificationRow;
           refreshQuietly();
-          // Only toast for actions by other people
-          if (row.actor_id !== userId) {
-            setIncoming(fromRealtimeRow(row));
+
+          if (row.actor_id === userId || notifiedIdsRef.current.has(row.id)) {
+            return;
+          }
+          notifiedIdsRef.current.add(row.id);
+
+          const mapped = fromRealtimeRow(row);
+          const prefs = prefsRef.current;
+          if (!shouldNotifyForCategory(mapped.category, prefs)) {
+            return;
+          }
+
+          if (prefs.inAppToastEnabled) {
+            setIncoming(mapped);
+          }
+
+          const tabHidden =
+            typeof document !== "undefined" &&
+            (document.visibilityState !== "visible" || !document.hasFocus());
+
+          if (
+            prefs.browserNotificationsEnabled &&
+            (!prefs.onlyWhenTabHidden || tabHidden)
+          ) {
+            dispatchBrowserNotification({
+              title: mapped.title,
+              body: mapped.message,
+              tag: mapped.id,
+              actionPath: mapped.actionPath,
+              onNavigate: onNavigateRef.current,
+            });
+          }
+
+          if (prefs.soundEnabled) {
+            playSubtleNotificationTone();
           }
         },
       )

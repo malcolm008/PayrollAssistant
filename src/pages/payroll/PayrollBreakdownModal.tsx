@@ -116,6 +116,18 @@ export function PayrollBreakdownModal({
       tag: "Advance Ledger",
     });
   }
+  for (const loan of breakdown.loanLedgerItems ?? []) {
+    deductionRows.push({
+      label: loan.label,
+      amount: loan.amount,
+      tag:
+        loan.category === "government"
+          ? "Government Loan"
+          : loan.category === "third_party"
+            ? "Bank / 3rd Party Loan"
+            : "Company Loan",
+    });
+  }
 
   return (
     <div

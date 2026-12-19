@@ -4,6 +4,7 @@ import { fetchAdvances } from "./advances";
 import { fetchEmployees } from "./employees";
 import { fetchSalaryIncrementBatches } from "./increments";
 import { fetchLeaveWorkspaceData } from "./leave";
+import { fetchLoans } from "./loans";
 import {
   emitNotificationsUpdated,
   logSystemNotification,
@@ -133,10 +134,11 @@ export async function fetchPendingReviewItems(
 ): Promise<PendingReviewItem[]> {
   if (!companyId || !user) return [];
 
-  const [leaveRes, advanceRes, incrementRes, payrollRes, employeesRes] =
+  const [leaveRes, advanceRes, loanRes, incrementRes, payrollRes, employeesRes] =
     await Promise.allSettled([
       fetchLeaveWorkspaceData(companyId),
       fetchAdvances(companyId),
+      fetchLoans(companyId),
       fetchSalaryIncrementBatches(companyId),
       fetchPayrollRuns(companyId),
       fetchEmployees(companyId),
@@ -194,6 +196,27 @@ export async function fetchPendingReviewItems(
   }
 
   if (
+    loanRes.status === "fulfilled" &&
+    (canApproveTask(user, "loan") ||
+      hasModuleAccess(user, "payroll", 1))
+  ) {
+    const canApprove = canApproveTask(user, "loan");
+    for (const loan of loanRes.value) {
+      if (loan.status !== "Pending Approval") continue;
+      items.push({
+        id: `pending-loan-${loan.id}`,
+        taskType: "loan",
+        categoryLabel: "Loan Request",
+        title: `${loan.employeeName} — ${loan.loanTypeName}`,
+        subtitle: `${loan.loanCode} • ${loan.lenderName || loan.loanCategory} • TZS ${loan.principalAmount.toLocaleString()}`,
+        actionPath: "/loans",
+        createdAt: loan.submittedAt ?? loan.applicationDate,
+        authorizedToApprove: canApprove,
+      });
+    }
+  }
+
+  if (
     incrementRes.status === "fulfilled" &&
     (canApproveTask(user, "increment") ||
       hasModuleAccess(user, "payroll", 1))
@@ -229,7 +252,7 @@ export async function fetchPendingReviewItems(
         taskType: "payroll",
         categoryLabel: "Payroll Sign-Off",
         title: `${run.payrollPeriodName} — Run #${run.runNumber}`,
-        subtitle: `${run.employeeCount} employees • Net TZS ${Math.round(run.totals.totalNetPay).toLocaleString()}`,
+        subtitle: `${run.totals.employeeCount} employees • Net TZS ${Math.round(run.totals.totalNetPay).toLocaleString()}`,
         actionPath: "/payroll",
         createdAt: run.processedAt,
         authorizedToApprove: canApprove,

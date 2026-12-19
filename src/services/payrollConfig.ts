@@ -2,7 +2,7 @@ import { supabase } from "../lib/supabase";
 import type { AllowanceCalculationMethod, AllowanceType } from "../types/allowance";
 import type { DeductionCalculationMethod, DeductionType } from "../types/deduction";
 import type { LeaveCalculation, LeaveType } from "../types/leave";
-import type { LoanRepaymentMethod, LoanType } from "../types/loan";
+import type { LoanCategory, LoanDeductionMode, LoanRepaymentMethod, LoanType } from "../types/loan";
 import type { AdvanceType, RepaymentMethod } from "../types/advanceTypes";
 
 type ConfigTable =
@@ -234,6 +234,10 @@ interface LoanRow {
   code: string;
   name: string;
   description: string;
+  loan_category?: LoanCategory;
+  default_lender_name?: string;
+  default_deduction_mode?: LoanDeductionMode;
+  default_deduction_percent?: number | string | null;
   repayment_method: LoanRepaymentMethod;
   max_amount: number | string | null;
   max_installments: number | null;
@@ -248,22 +252,30 @@ export const loanTypeService = createTypeService<
   Omit<LoanType, "id">
 >({
   table: "loan_types",
-  columns: "id, code, name, description, repayment_method, max_amount, max_installments, interest_rate, requires_approval, active",
+  columns: "id, code, name, description, loan_category, default_lender_name, default_deduction_mode, default_deduction_percent, repayment_method, max_amount, max_installments, interest_rate, requires_approval, active",
   duplicateMessage: "A loan type with this code already exists.",
   toModel: (row) => ({
-    id:               row.id,
-    code:             row.code,
-    name:             row.name,
-    description:      row.description ?? "",
-    repaymentMethod:  row.repayment_method,
-    maxAmount:        optNum(row.max_amount),
-    maxInstallments:  optNum(row.max_installments),
-    interestRate:     optNum(row.interest_rate) ?? 0,
-    requiresApproval: row.requires_approval,
-    active:           row.active,
+    id:                      row.id,
+    code:                    row.code,
+    name:                    row.name,
+    description:             row.description ?? "",
+    loanCategory:            row.loan_category ?? "in_house",
+    defaultLenderName:       row.default_lender_name ?? "",
+    defaultDeductionMode:    row.default_deduction_mode ?? "fixed_amount",
+    defaultDeductionPercent: optNum(row.default_deduction_percent) ?? 0,
+    repaymentMethod:         row.repayment_method,
+    maxAmount:               optNum(row.max_amount),
+    maxInstallments:         optNum(row.max_installments),
+    interestRate:            optNum(row.interest_rate) ?? 0,
+    requiresApproval:        row.requires_approval,
+    active:                  row.active,
   }),
   toPayload: (data) => {
     const patch = basePatch(data);
+    if (data.loanCategory !== undefined) patch.loan_category = data.loanCategory;
+    if (data.defaultLenderName !== undefined) patch.default_lender_name = data.defaultLenderName;
+    if (data.defaultDeductionMode !== undefined) patch.default_deduction_mode = data.defaultDeductionMode;
+    if (data.defaultDeductionPercent !== undefined) patch.default_deduction_percent = data.defaultDeductionPercent ?? 0;
     if (data.repaymentMethod !== undefined) patch.repayment_method = data.repaymentMethod;
     if ("maxAmount" in data) patch.max_amount = data.maxAmount ?? null;
     if ("maxInstallments" in data) patch.max_installments = data.maxInstallments ?? null;

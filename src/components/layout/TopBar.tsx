@@ -9,6 +9,7 @@ import {
   FileBarChart2,
   LogOut,
   RefreshCw,
+  Settings,
   ShieldAlert,
   TrendingUp,
   Users,
@@ -27,6 +28,7 @@ import type {
   SystemNotificationRecord,
 } from "../../types/notification";
 import { GlobalSearch } from "../dashboard/globalSearch";
+import { LiveNotificationToast } from "./LiveNotificationToast";
 
 interface TopBarProps {
   sidebarCollapsed: boolean;
@@ -53,7 +55,10 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
     refresh: refreshNotifications,
     markRead,
     markAllRead,
-  } = useNotifications();
+    incoming,
+    dismissIncoming,
+  } = useNotifications((path) => navigate(path));
+
 
   const initials = getInitials(user?.name);
   const roleLabel = user ? ROLES[user.role]?.label ?? user.role : "";
@@ -157,11 +162,6 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
                     <h3 className="text-sm font-semibold text-[var(--color-text)]">
                       Notifications & Approvals
                     </h3>
-                    <p className="text-[11px] text-[var(--color-text-muted)]">
-                      {actionableReviewCount > 0
-                        ? `${actionableReviewCount} item(s) awaiting your review`
-                        : "Real-time workspace activity and task alerts"}
-                    </p>
                   </div>
 
                   <div className="flex items-center gap-1">
@@ -270,6 +270,30 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
                     ))
                   )}
                 </div>
+
+                <div className="flex items-center justify-between border-t border-[var(--color-border)] bg-[var(--color-surface-hover)]/60 px-4 py-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifOpen(false);
+                      navigate("/settings?tab=notifications");
+                    }}
+                    className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-brand)]"
+                  >
+                    <Settings size={12} />
+                    Browser & alert settings
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setNotifOpen(false);
+                      navigate("/settings?tab=support");
+                    }}
+                    className="text-[11px] font-medium text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-text)]"
+                  >
+                    Report issue
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -343,6 +367,7 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
           </div>
         </div>
       </div>
+      <LiveNotificationToast notification={incoming} onDismiss={dismissIncoming} />
     </header>
   );
 }

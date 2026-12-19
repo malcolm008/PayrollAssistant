@@ -11,6 +11,7 @@ import {
 import { fetchIncomeTaxBands, resolveTaxBandsForPeriod } from "../services/incomeTax";
 import { fetchSalaryIncrementBatches } from "../services/increments";
 import { fetchLeaveWorkspaceData } from "../services/leave";
+import { fetchLoans } from "../services/loans";
 import { fetchPayrollInputsSnapshot } from "../services/payrollInput";
 import { fetchPayrollRegistrations } from "../services/payrollRegistrations";
 import {
@@ -257,6 +258,7 @@ async function resolvePeriodPayrollItems(params: {
     leaveData,
     statutory,
     advances,
+    loans,
     incrementBatches,
     paymentMethods,
     bankAccounts,
@@ -280,6 +282,7 @@ async function resolvePeriodPayrollItems(params: {
     })),
     fetchCompanyStatutorySettings(companyId).catch(() => undefined),
     fetchAdvances(companyId).catch(() => []),
+    fetchLoans(companyId).catch(() => []),
     fetchSalaryIncrementBatches(companyId).catch(() => []),
     fetchPaymentMethods(companyId).catch(() => []),
     fetchCompanyBankAccounts(companyId).catch(() => []),
@@ -308,6 +311,7 @@ async function resolvePeriodPayrollItems(params: {
     leaveCalendar: leaveData.calendar,
     statutory: statutory ?? DEFAULT_STATUTORY_SETTINGS,
     advances,
+    loans,
     incrementBatches,
     paymentMethods,
     bankAccounts,
@@ -381,7 +385,12 @@ export async function buildReportDocument(
     const totalOtherDed = round2(
       items.reduce(
         (acc, r) =>
-          acc + r.deductionsInput + r.billsInput + r.advancesInput + r.advanceLedger,
+          acc +
+          r.deductionsInput +
+          r.billsInput +
+          r.advancesInput +
+          r.advanceLedger +
+          (r.loanLedger ?? 0),
         0,
       ),
     );
@@ -425,7 +434,8 @@ export async function buildReportDocument(
             item.deductionsInput +
             item.billsInput +
             item.advancesInput +
-            item.advanceLedger,
+            item.advanceLedger +
+            (item.loanLedger ?? 0),
           item.currency,
         ),
         totalDed: formatMoney(item.totalDeductions, item.currency),
@@ -676,6 +686,7 @@ export async function buildReportDocument(
         { key: "pf", label: "PF (Emp+Er)", align: "right", isNumeric: true },
         { key: "union", label: "Union", align: "right", isNumeric: true },
         { key: "advances", label: "Advances", align: "right", isNumeric: true },
+        { key: "loans", label: "Loans", align: "right", isNumeric: true },
         { key: "billsDed", label: "Bills / Ded.", align: "right", isNumeric: true },
         { key: "total", label: "Emp Total Ded.", align: "right", isNumeric: true },
       ];
@@ -693,6 +704,7 @@ export async function buildReportDocument(
           item.advancesInput + item.advanceLedger,
           item.currency,
         ),
+        loans: formatMoney(item.loanLedger ?? 0, item.currency),
         billsDed: formatMoney(
           item.deductionsInput + item.billsInput,
           item.currency,
@@ -702,6 +714,9 @@ export async function buildReportDocument(
 
       const totalAdv = round2(
         items.reduce((s, r) => s + r.advancesInput + r.advanceLedger, 0),
+      );
+      const totalLoans = round2(
+        items.reduce((s, r) => s + (r.loanLedger ?? 0), 0),
       );
       const totalBills = round2(
         items.reduce((s, r) => s + r.deductionsInput + r.billsInput, 0),
@@ -725,7 +740,10 @@ export async function buildReportDocument(
             label: "Pension (Emp + Er)",
             value: formatMoney(totalPensionEmp + totalPensionEr, currency),
           },
-          { label: "Advances Recovered", value: formatMoney(totalAdv, currency) },
+          {
+            label: "Advances & Loans",
+            value: formatMoney(totalAdv + totalLoans, currency),
+          },
           { label: "All Emp. Deductions", value: formatMoney(totalDeductions, currency) },
         ],
         columns,
@@ -740,6 +758,7 @@ export async function buildReportDocument(
           pf: formatMoney(totalPfEmp + totalPfEr, currency),
           union: formatMoney(totalUnion, currency),
           advances: formatMoney(totalAdv, currency),
+          loans: formatMoney(totalLoans, currency),
           billsDed: formatMoney(totalBills, currency),
           total: formatMoney(totalDeductions, currency),
         },

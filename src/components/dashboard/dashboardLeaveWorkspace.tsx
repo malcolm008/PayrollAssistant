@@ -42,7 +42,7 @@ import type {
 } from "../../types/leave";
 import type { Holiday } from "../../services/timeSettings";
 
-type LeaveOperation = "calendar" | "approvers" | "application" | "outstanding" | null;
+type LeaveOperation = "calendar" | "approvers" | "application" | "approvals" | "outstanding" | null;
 
 const DAY_LABELS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 const DEFAULT_WORKING_DAYS = [1, 2, 3, 4, 5];
@@ -286,10 +286,17 @@ export default function DashboardLeaveWorkspace({ companyId }: { companyId: stri
     key: Exclude<LeaveOperation, null>;
     title: string;
     icon: React.ElementType;
+    badgeCount?: number;
   }[] = [
     { key: "calendar", title: "Edit Calendar", icon: CalendarDays },
     { key: "approvers", title: "Approving Managers", icon: Users },
     { key: "application", title: "Apply for Leave", icon: FileText },
+    {
+      key: "approvals",
+      title: "Review & Approve Leave",
+      icon: ShieldCheck,
+      badgeCount: pendingCount,
+    },
     { key: "outstanding", title: "Outstanding Leave", icon: ClockFading },
   ];
 
@@ -324,12 +331,13 @@ export default function DashboardLeaveWorkspace({ companyId }: { companyId: stri
           </div>
         )}
 
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 xl:grid-cols-5">
           {operations.map((op) => (
             <LeaveOperationButton
               key={op.key}
               title={op.title}
               icon={op.icon}
+              badgeCount={op.badgeCount}
               onClick={() => setOpenOperation(op.key)}
             />
           ))}
@@ -372,7 +380,7 @@ export default function DashboardLeaveWorkspace({ companyId }: { companyId: stri
         />
       )}
 
-      {openOperation === "outstanding" && (
+      {(openOperation === "outstanding" || openOperation === "approvals") && (
         <OutstandingLeaveModal
           employees={activeEmployees}
           allEmployees={employees}
@@ -380,6 +388,8 @@ export default function DashboardLeaveWorkspace({ companyId }: { companyId: stri
           canApprove={canApproveLeave}
           canManage={canManageLeave}
           loading={loading}
+          initialTab={openOperation === "approvals" ? "applications" : "balances"}
+          initialStatusFilter={openOperation === "approvals" ? "Pending" : "All"}
           onReview={handleReviewApplication}
           onClose={() => setOpenOperation(null)}
         />
@@ -395,16 +405,23 @@ export default function DashboardLeaveWorkspace({ companyId }: { companyId: stri
 interface LeaveOperationButtonProps {
   title: string;
   icon: React.ElementType;
+  badgeCount?: number;
   onClick: () => void;
 }
 
-function LeaveOperationButton({ title, icon: Icon, onClick }: LeaveOperationButtonProps) {
+function LeaveOperationButton({ title, icon: Icon, badgeCount, onClick }: LeaveOperationButtonProps) {
   return (
     <button
       type="button"
       onClick={onClick}
-      className="group rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--color-brand)]/40 hover:bg-[var(--color-surface-hover)] hover:shadow-lg"
+      className="group relative rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--color-brand)]/40 hover:bg-[var(--color-surface-hover)] hover:shadow-lg"
     >
+      {typeof badgeCount === "number" && badgeCount > 0 && (
+        <span className="absolute right-4 top-4 rounded-full bg-[var(--color-warning)]/15 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--color-warning)]">
+          {badgeCount} pending
+        </span>
+      )}
+
       <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-[var(--color-brand-soft)]">
         <Icon size={17} className="text-[var(--color-brand)]" />
       </div>
@@ -1280,6 +1297,8 @@ interface OutstandingLeaveModalProps {
   canApprove: boolean;
   canManage: boolean;
   loading: boolean;
+  initialTab?: "balances" | "applications";
+  initialStatusFilter?: "All" | LeaveApplicationStatus;
   onReview: (
     id: string,
     status: "Approved" | "Rejected" | "Cancelled",
@@ -1295,13 +1314,15 @@ function OutstandingLeaveModal({
   canApprove,
   canManage,
   loading,
+  initialTab = "balances",
+  initialStatusFilter = "All",
   onReview,
   onClose,
 }: OutstandingLeaveModalProps) {
-  const [tab, setTab] = useState<"balances" | "applications">("balances");
+  const [tab, setTab] = useState<"balances" | "applications">(initialTab);
   const [search, setSearch] = useState("");
   const [departmentFilter, setDepartmentFilter] = useState("All");
-  const [statusFilter, setStatusFilter] = useState<"All" | LeaveApplicationStatus>("All");
+  const [statusFilter, setStatusFilter] = useState<"All" | LeaveApplicationStatus>(initialStatusFilter);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [rejectingId, setRejectingId] = useState<string | null>(null);
   const [rejectionReason, setRejectionReason] = useState("");
@@ -1608,6 +1629,24 @@ function OutstandingLeaveModal({
                             <p className="mt-1 text-[11px] text-[var(--color-text-muted)]">{app.reason}</p>
                           )}
 
+                          {emp && app.deductFromBalance && (() => {
+                            const empEntitled = Number(emp.leaveDaysEntitled || 0);
+                            const empApprovedTaken = applications
+                              .filter(
+                                (a) =>
+                                  a.employeeId === emp.id &&
+                                  a.status === "Approved" &&
+                                  a.deductFromBalance,
+                              )
+                              .reduce((s, a) => s + a.days, 0);
+                            const availableBefore = empEntitled - empApprovedTaken;
+                            return (
+                              <p className="mt-1 text-[10px] text-[var(--color-text-secondary)]">
+                                Balance before approval: <span className="font-semibold tabular-nums">{availableBefore} days</span> (of {empEntitled} entitled)
+                              </p>
+                            );
+                          })()}
+
                           {app.reviewedByName && (
                             <p className="mt-1 text-[10px] text-[var(--color-text-muted)]">
                               Reviewed by {app.reviewedByName}
@@ -1617,8 +1656,8 @@ function OutstandingLeaveModal({
                         </div>
 
                         {app.status === "Pending" && (
-                          <div className="flex flex-wrap gap-2">
-                            {canApprove && (
+                          <div className="flex flex-wrap items-center gap-2">
+                            {canApprove ? (
                               <>
                                 <button
                                   type="button"
@@ -1643,6 +1682,10 @@ function OutstandingLeaveModal({
                                   Reject
                                 </button>
                               </>
+                            ) : (
+                              <span className="rounded-md border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-2.5 py-1 text-[11px] text-[var(--color-text-muted)]">
+                                Awaiting authorized Leave Approver
+                              </span>
                             )}
 
                             {canManage && (

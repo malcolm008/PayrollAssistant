@@ -199,10 +199,6 @@ export default function ReportsPage() {
     });
   };
 
-  const activeSignatoriesCount = effectiveSettings.signatories.filter(
-    (s) => s.enabled,
-  ).length;
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -235,10 +231,6 @@ export default function ReportsPage() {
                 {effectiveSettings.displayName ||
                   company?.name ||
                   "Company Template"}
-              </p>
-              <p className="text-[10px] text-[var(--color-text-muted)]">
-                Prefix: {effectiveSettings.referencePrefix} •{" "}
-                {activeSignatoriesCount} Signatory Block(s)
               </p>
             </div>
           </div>

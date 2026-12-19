@@ -16,6 +16,7 @@ import {
   HandCoins,
   CreditCardIcon,
   CircleDollarSign,
+  Landmark,
   ReceiptText,
   LogOut,
 } from "lucide-react";
@@ -82,6 +83,11 @@ const navigation = [
     label: "Advances",
     path: "/advances",
     icon: CreditCardIcon,
+  },
+  {
+    label: "Loans",
+    path: "/loans",
+    icon: Landmark,
   },
   {
     label: "Reports",

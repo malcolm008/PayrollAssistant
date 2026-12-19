@@ -58,6 +58,7 @@ export interface CalculatedPayrollBreakdown {
   billItems: CalculatedLineItem[];
   advanceInputItems: CalculatedLineItem[];
   advanceLedgerItems: CalculatedLineItem[];
+  loanLedgerItems?: CalculatedLineItem[];
   attendance: {
     daysBasis: string;
     basisDays: number;
@@ -135,6 +136,7 @@ export interface CalculatedPayrollEmployee {
   billsInput: number;
   advancesInput: number;
   advanceLedger: number;
+  loanLedger?: number;
   totalDeductions: number;
 
   // Take-home

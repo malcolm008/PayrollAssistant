@@ -1,155 +1,144 @@
-import { useState } from "react";
 import {
-  ChevronDown,
-  Moon,
-  Sun,
-  Check,
-
+  Bell,
+  BookOpen,
+  ExternalLink,
+  LifeBuoy,
+  Palette,
 } from "lucide-react";
-import { useTheme } from "../../hooks/useTheme";
+import { useSearchParams } from "react-router-dom";
+import { buildHelpUrl } from "../../lib/supportConfig";
+import HelpSection from "./HelpSection";
+import NotificationSettingsSection from "./NotificationSettingsSection";
+import SupportSection from "./SupportSection";
+import ThemeSettingsSection from "./ThemeSettingsSection";
 
-type ThemeOption = {
-  id: "dark" | "light";
-  name: string;
+type SettingsTabId = "appearance" | "notifications" | "support" | "help";
+
+interface SettingsNavItem {
+  id: SettingsTabId;
+  label: string;
   description: string;
-  icon: typeof Sun;
-};
+  icon: typeof Palette;
+}
 
-const themeOptions: ThemeOption[] = [
+const SETTINGS_TABS: SettingsNavItem[] = [
   {
-    id: "dark",
-    name: "Dark",
-    description:
-      "The default Payroll Assistant dark interface.",
-    icon: Moon,
+    id: "appearance",
+    label: "Appearance",
+    description: "Theme & interface",
+    icon: Palette,
   },
   {
-    id: "light",
-    name: "Light",
-    description:
-      "A clean light interface with gold Accent.",
-    icon: Sun,
+    id: "notifications",
+    label: "Notifications",
+    description: "Browser & live alerts",
+    icon: Bell,
+  },
+  {
+    id: "support",
+    label: "Support",
+    description: "Report an issue",
+    icon: LifeBuoy,
+  },
+  {
+    id: "help",
+    label: "Help Center",
+    description: "Guides & website",
+    icon: BookOpen,
   },
 ];
 
-type SectionKey = "appearance" | "company" | "payroll" | "banking" ;
+function resolveTab(raw: string | null): SettingsTabId {
+  if (
+    raw === "appearance" ||
+    raw === "notifications" ||
+    raw === "support" ||
+    raw === "help"
+  ) {
+    return raw;
+  }
+  return "appearance";
+}
 
 export default function SettingsPage() {
-  const { theme, setTheme } = useTheme();
- 
-  const [expandedSections, setExpandedSections] = useState<
-    Record<SectionKey, boolean>
-  >({
-    appearance: true,
-    company: true,
-    payroll: true,
-    banking: true,
-  });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = resolveTab(searchParams.get("tab"));
 
-  const toggleSection = (key: SectionKey) => {
-    setExpandedSections((prev) => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
+  const selectTab = (tab: SettingsTabId) => {
+    setSearchParams({ tab }, { replace: true });
   };
 
   return (
     <div className="space-y-6">
-      {/* PAGE HEADER */}
-      <div>
-        <h1 className="text-2xl font-semibold text-[var(--color-text)]">
-          Settings
-        </h1>
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold text-[var(--color-text)]">
+            Settings
+          </h1>
+        </div>
+
+        <a
+          href={buildHelpUrl()}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 rounded-md border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-brand)]/50 hover:text-[var(--color-text)]"
+        >
+          Help Website
+          <ExternalLink size={12} />
+        </a>
       </div>
 
-      {/* APPEARANCE */}
-      <section className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
-        <button
-          type="button"
-          onClick={() => toggleSection("appearance")}
-          className="flex w-full items-center justify-between gap-3 border-b border-[var(--color-border)] bg-[var(--color-surface-raised)] px-6 py-5 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
+      {/* Main Split Workspace */}
+      <div className="grid gap-6 lg:grid-cols-[230px_1fr]">
+        {/* Left Navigation Rail */}
+        <nav
+          aria-label="Settings sections"
+          className="flex gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:pb-0"
         >
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
-              <Sun size={20} />
-            </div>
+          {SETTINGS_TABS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => selectTab(item.id)}
+                className={`flex shrink-0 items-center gap-3 rounded-lg border px-3.5 py-2.5 text-left transition-colors ${
+                  active
+                    ? "border-[var(--color-brand)]/50 bg-[var(--color-brand-soft)] text-[var(--color-text)]"
+                    : "border-transparent bg-transparent text-[var(--color-text-secondary)] hover:bg-[var(--color-surface)] hover:text-[var(--color-text)]"
+                }`}
+              >
+                <Icon
+                  size={16}
+                  className={
+                    active
+                      ? "text-[var(--color-brand)]"
+                      : "text-[var(--color-text-muted)]"
+                  }
+                />
+                <div>
+                  <span className="block text-xs font-semibold">
+                    {item.label}
+                  </span>
+                  <span className="hidden text-[11px] text-[var(--color-text-muted)] lg:block">
+                    {item.description}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </nav>
 
-            <div>
-              <span className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-                Section
-              </span>
-              <h2 className="text-base font-semibold text-[var(--color-text)]">
-                Appearance
-              </h2>
-            </div>
-          </div>
-
-          <ChevronDown
-            size={19}
-            className={`shrink-0 text-[var(--color-text-muted)] transition-transform ${
-              expandedSections.appearance ? "rotate-180" : ""
-            }`}
-          />
-        </button>
-
-        {expandedSections.appearance && (
-          <div className="p-6">
-            <div className="mb-4">
-              <h3 className="text-sm font-medium text-[var(--color-text)]">
-                Theme
-              </h3>
-
-              <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                Choose the interface theme you want to use.
-              </p>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              {themeOptions.map((option) => {
-                const Icon = option.icon;
-                const selected = theme === option.id;
-
-                return (
-                  <button
-                    key={option.id}
-                    type="button"
-                    onClick={() => setTheme(option.id)}
-                    className={`relative rounded-xl border p-5 text-left transition-all ${
-                      selected
-                        ? "border-[var(--color-brand)] bg-[var(--color-brand-soft)]"
-                        : "border-[var(--color-border)] bg-[var(--color-surface-raised)] hover:border-[var(--color-border-strong)] hover:bg-[var(--color-surface-hover)]"
-                    }`}
-                  >
-                    {selected && (
-                      <div className="absolute right-4 top-4 flex h-5 w-5 items-center justify-center rounded-full bg-[var(--color-brand)] text-[var(--color-bg)]">
-                        <Check size={13} strokeWidth={3} />
-                      </div>
-                    )}
-
-                    <div
-                      className={`mb-4 flex h-10 w-10 items-center justify-center rounded-lg ${
-                        selected
-                          ? "bg-[var(--color-brand)] text-[var(--color-bg)]"
-                          : "bg-[var(--color-surface-hover)] text-[var(--color-text-secondary)]"
-                      }`}
-                    >
-                      <Icon size={18} />
-                    </div>
-
-                    <h4 className="font-medium text-[var(--color-text)]">
-                      {option.name}
-                    </h4>
-
-                    <p className="mt-1 pr-6 text-xs leading-5 text-[var(--color-text-secondary)]">
-                      {option.description}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-      </section>
+        {/* Active Settings Content Panel */}
+        <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 sm:p-6">
+          {activeTab === "appearance" && <ThemeSettingsSection />}
+          {activeTab === "notifications" && <NotificationSettingsSection />}
+          {activeTab === "support" && <SupportSection />}
+          {activeTab === "help" && <HelpSection />}
+        </section>
+      </div>
     </div>
   );
 }

@@ -11,7 +11,14 @@ import type {
   DeductionType,
 } from "../../types/deduction";
 import type { LeaveCalculation, LeaveType } from "../../types/leave";
-import type { LoanRepaymentMethod, LoanType } from "../../types/loan";
+import {
+  LOAN_CATEGORY_LABELS,
+  LOAN_DEDUCTION_MODE_LABELS,
+  type LoanCategory,
+  type LoanDeductionMode,
+  type LoanRepaymentMethod,
+  type LoanType,
+} from "../../types/loan";
 
 import {
   NumberInput,
@@ -359,10 +366,26 @@ const LOAN_REPAYMENT: LoanRepaymentMethod[] = [
   "Both",
 ];
 
+const LOAN_CATEGORIES: LoanCategory[] = [
+  "in_house",
+  "government",
+  "third_party",
+];
+
+const LOAN_DEDUCTION_MODES: LoanDeductionMode[] = [
+  "fixed_amount",
+  "percent_basic",
+  "percent_gross",
+];
+
 const blankLoan: LoanDraft = {
   code: "",
   name: "",
   description: "",
+  loanCategory: "in_house",
+  defaultLenderName: "",
+  defaultDeductionMode: "fixed_amount",
+  defaultDeductionPercent: 0,
   repaymentMethod: "Payroll Deduction",
   maxAmount: undefined,
   maxInstallments: undefined,
@@ -386,8 +409,8 @@ export function LoanTypesModal({ onClose }: ModalProps) {
     <TypeManagerModal<LoanDraft>
       title="Loan Types"
       noun="Loan Type"
-      codeHint="e.g. STAFF"
-      nameHint="e.g. Staff Loan"
+      codeHint="e.g. HESLB or CRDB"
+      nameHint="e.g. HESLB Student Loan / Staff Loan"
       items={loanTypes}
       loading={loading}
       error={error}
@@ -396,17 +419,20 @@ export function LoanTypesModal({ onClose }: ModalProps) {
         { label: "Needs approval", test: (item) => item.requiresApproval },
       ]}
       columns={[
+        {
+          header: "Category",
+          render: (item) =>
+            LOAN_CATEGORY_LABELS[item.loanCategory ?? "in_house"],
+        },
         { header: "Repayment", render: (item) => item.repaymentMethod },
         {
-          header: "Max Amount",
+          header: "Deduction Basis",
           render: (item) =>
-            item.maxAmount !== undefined
-              ? item.maxAmount.toLocaleString()
-              : "No limit",
-        },
-        {
-          header: "Installments",
-          render: (item) => item.maxInstallments ?? "No limit",
+            item.defaultDeductionMode === "percent_basic"
+              ? `${item.defaultDeductionPercent ?? 0}% Basic`
+              : item.defaultDeductionMode === "percent_gross"
+                ? `${item.defaultDeductionPercent ?? 0}% Gross`
+                : "Fixed Amount",
         },
         {
           header: "Approval",
@@ -419,12 +445,77 @@ export function LoanTypesModal({ onClose }: ModalProps) {
       ]}
       renderFields={(draft, set) => (
         <div className="space-y-4">
-          <SelectInput<LoanRepaymentMethod>
-            label="Repayment"
-            value={draft.repaymentMethod}
-            options={LOAN_REPAYMENT}
-            onChange={(value) => set({ repaymentMethod: value })}
-          />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-[var(--color-text-secondary)]">
+                Loan Category
+              </label>
+              <select
+                value={draft.loanCategory ?? "in_house"}
+                onChange={(e) =>
+                  set({ loanCategory: e.target.value as LoanCategory })
+                }
+                className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-3 py-2 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
+              >
+                {LOAN_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {LOAN_CATEGORY_LABELS[cat]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-[var(--color-text-secondary)]">
+                Default Lender / Institution
+              </label>
+              <input
+                type="text"
+                value={draft.defaultLenderName ?? ""}
+                onChange={(e) => set({ defaultLenderName: e.target.value })}
+                placeholder="e.g. Company / HESLB / NMB Bank"
+                className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-3 py-2 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
+              />
+            </div>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <SelectInput<LoanRepaymentMethod>
+              label="Repayment"
+              value={draft.repaymentMethod}
+              options={LOAN_REPAYMENT}
+              onChange={(value) => set({ repaymentMethod: value })}
+            />
+
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-[var(--color-text-secondary)]">
+                Payroll Deduction Mode
+              </label>
+              <select
+                value={draft.defaultDeductionMode ?? "fixed_amount"}
+                onChange={(e) =>
+                  set({
+                    defaultDeductionMode: e.target.value as LoanDeductionMode,
+                  })
+                }
+                className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-3 py-2 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
+              >
+                {LOAN_DEDUCTION_MODES.map((m) => (
+                  <option key={m} value={m}>
+                    {LOAN_DEDUCTION_MODE_LABELS[m]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <NumberInput
+              label="Default % Rate"
+              suffix="%"
+              step={0.1}
+              value={draft.defaultDeductionPercent}
+              onChange={(value) => set({ defaultDeductionPercent: value ?? 0 })}
+            />
+          </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
             <NumberInput

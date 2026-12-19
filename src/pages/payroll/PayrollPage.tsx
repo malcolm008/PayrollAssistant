@@ -43,6 +43,7 @@ import { fetchAdvances } from "../../services/advances";
 import { fetchIncomeTaxBands, resolveTaxBandsForPeriod } from "../../services/incomeTax";
 import { fetchSalaryIncrementBatches } from "../../services/increments";
 import { fetchLeaveWorkspaceData } from "../../services/leave";
+import { fetchLoans } from "../../services/loans";
 import { fetchPayslipBroadcasts } from "../../services/payslipBroadcast";
 import { fetchPayrollInputsSnapshot } from "../../services/payrollInput";
 import { fetchPayrollRegistrations } from "../../services/payrollRegistrations";
@@ -57,6 +58,7 @@ import { fetchPensionReceipts } from "../../services/pensionReceipts";
 import type { AdvanceRecord } from "../../types/advance";
 import type { SalaryIncrementBatch } from "../../types/increment";
 import type { CalendarDay } from "../../types/leave";
+import type { LoanRecord } from "../../types/loan";
 import {
   DEFAULT_STATUTORY_SETTINGS,
   type CalculatedPayrollEmployee,
@@ -146,6 +148,7 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
   const [freshAdvances, setFreshAdvances] = useState<AdvanceRecord[] | null>(
     null,
   );
+  const [loans, setLoans] = useState<LoanRecord[]>([]);
 
   const [loadedKey, setLoadedKey] = useState<string>("");
   const [loadError, setLoadError] = useState("");
@@ -187,6 +190,7 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
           broadcastRows,
           receiptRows,
           runRows,
+          loanRows,
         ] = await Promise.all([
           fetchPayrollRegistrations(companyId, effectivePeriodId!),
           fetchPayrollInputsSnapshot(companyId, effectivePeriodId!),
@@ -198,6 +202,7 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
           fetchPayslipBroadcasts(companyId),
           fetchPensionReceipts(companyId),
           fetchPayrollRuns(companyId),
+          fetchLoans(companyId).catch(() => []),
         ]);
 
         if (!cancelled) {
@@ -212,6 +217,7 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
           setBroadcasts(broadcastRows);
           setPensionReceipts(receiptRows);
           setRuns(runRows);
+          setLoans(loanRows);
           setLoadError("");
         }
       } catch (err) {
@@ -301,13 +307,13 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
       leaveCalendar,
       statutory,
       advances,
+      loans,
       incrementBatches,
       paymentMethods,
       bankAccounts,
     });
   }, [
     effectivePeriod,
-    companyId,
     registrations,
     employees,
     profiles,
@@ -320,6 +326,7 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
     leaveCalendar,
     statutory,
     advances,
+    loans,
     incrementBatches,
     paymentMethods,
     bankAccounts,
@@ -459,9 +466,14 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
         nextStatus,
         reviewerName: user?.name,
         advances,
+        loans,
         onPaidAdvanceRepaymentRecorded: async () => {
           const latestAdv = await fetchAdvances(companyId);
           setFreshAdvances(latestAdv);
+        },
+        onPaidLoanRepaymentRecorded: async () => {
+          const latestLoans = await fetchLoans(companyId);
+          setLoans(latestLoans);
         },
       });
 

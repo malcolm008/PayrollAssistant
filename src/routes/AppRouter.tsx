@@ -21,8 +21,7 @@ import { AttendancePage } from "../pages/attendance/AttendancePage";
 import ReportsPage from "../pages/reports/ReportsPage";
 import { AdvancesPage } from "../pages/advances/AdvancesPage";
 import { AdvanceTypesPage } from "../pages/advances/AdvanceTypesPage";
-import { DeductionTypesPage } from "../pages/settings/payroll/deduction-types/DeductionTypesPage";
-import { AllowanceTypesPage } from "../pages/settings/payroll/allowance-types/AllowanceTypesPage";
+import LoansPage from "../pages/loans/LoansPage";
 import { EmploymentTypesPage } from "../pages/settings/company/EmploymentTypesPage";
 import { LeaveTypesPage } from "../pages/settings/leave-types/LeaveTypesPage";
 import { LoanTypesPage } from "../pages/settings/loan-types/LoanTypesPage";
@@ -278,27 +277,17 @@ export function AppRouter() {
           </ProtectedRoute>
         }
       />
-      <Route
-        path="/settings/payroll/allowance-types"
-        element={
-          <AdminRoute>
-            <AuthenticatedLayout>
-              <AllowanceTypesPage />
-            </AuthenticatedLayout>
-          </AdminRoute>
-        }
-      />
 
       <Route
-        path="/settings/payroll/deduction-types"
+        path="/loans"
         element={
-          <AdminRoute>
+          <ProtectedRoute>
             <AuthenticatedLayout>
-              <DeductionTypesPage />
+              <LoansPage />
             </AuthenticatedLayout>
-          </AdminRoute>
+          </ProtectedRoute>
         }
-      />   
+      />
 
       <Route
         path="/settings/payroll/advance-types"

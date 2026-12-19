@@ -1,26 +1,20 @@
 import {
   BanknoteArrowUp,
-  BadgePercent,
-  CreditCard,
-  BanknoteArrowDown,
   ClockFading,
+  CreditCard,
 } from "lucide-react";
 import { useState, type ElementType } from "react";
 
 import { AdvanceTypeModal } from "./advanceTypesModal";
 import {
-  AllowanceTypesModal,
-  DeductionTypesModal,
   LeaveTypesModal,
   LoanTypesModal,
 } from "./payrollConfigModals";
 
-type ConfigKey = "advance" | "allowance" | "deduction" | "leave" | "loan";
+type ConfigKey = "advance" | "leave" | "loan";
 
 const items: { key: ConfigKey; title: string; icon: ElementType }[] = [
   { key: "advance", title: "Advance Types", icon: CreditCard },
-  { key: "allowance", title: "Allowance Types", icon: BadgePercent},
-  { key: "deduction", title: "Deduction Types", icon: BanknoteArrowDown },
   { key: "leave", title: "Leave Types", icon: ClockFading },
   { key: "loan", title: "Loan Types", icon: BanknoteArrowUp },
 ];
@@ -53,14 +47,17 @@ export function PayrollConfigPanel({ onClose }: { onClose?: () => void }) {
         )}
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {items.map(({ key, title }) => (
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {items.map(({ key, title, icon: Icon }) => (
           <button
             key={key}
             type="button"
             onClick={() => setOpen(key)}
             className="group flex items-center gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-4 py-3 text-left transition-colors hover:border-[var(--color-brand)]/40 hover:bg-[var(--color-surface-hover)]"
           >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
+              <Icon size={16} />
+            </span>
 
             <span className="flex-1 text-xs font-semibold text-[var(--color-text)]">
               {title}
@@ -70,8 +67,6 @@ export function PayrollConfigPanel({ onClose }: { onClose?: () => void }) {
       </div>
 
       {open === "advance" && <AdvanceTypeModal onClose={close} />}
-      {open === "allowance" && <AllowanceTypesModal onClose={close} />}
-      {open === "deduction" && <DeductionTypesModal onClose={close} />}
       {open === "leave" && <LeaveTypesModal onClose={close} />}
       {open === "loan" && <LoanTypesModal onClose={close} />}
     </section>

@@ -1,7 +1,9 @@
 import { supabase } from "../lib/supabase";
 import { recordAdvanceRepaymentRow } from "./advances";
+import { fetchLoans, recordLoanRepaymentRow } from "./loans";
 import { logSystemNotification } from "./notificationLogger";
 import type { AdvanceRecord } from "../types/advance";
+import type { LoanRecord } from "../types/loan";
 import {
   DEFAULT_STATUTORY_SETTINGS,
   type CalculatedPayrollBreakdown,
@@ -215,6 +217,7 @@ function emptyBreakdown(): CalculatedPayrollBreakdown {
     billItems: [],
     advanceInputItems: [],
     advanceLedgerItems: [],
+    loanLedgerItems: [],
     attendance: {
       daysBasis: "fixed",
       basisDays: 26,
@@ -278,6 +281,10 @@ function mapRunItem(
         : "Processed";
 
   const netPay = Number(row.net_pay || 0);
+  const loanLedger = (breakdown.loanLedgerItems ?? []).reduce(
+    (s, i) => s + Number(i.amount || 0),
+    0,
+  );
 
   return {
     employeeId:               row.employee_id,
@@ -314,6 +321,7 @@ function mapRunItem(
     billsInput:               Number(row.bills_input || 0),
     advancesInput:            Number(row.advances_input || 0),
     advanceLedger:            Number(row.advance_ledger || 0),
+    loanLedger,
     totalDeductions:          Number(row.total_deductions || 0),
     netPay,
 
@@ -585,7 +593,9 @@ export async function transitionPayrollRun(params: {
   nextStatus: "Approved" | "Paid" | "Voided";
   reviewerName?: string;
   advances?: AdvanceRecord[];
+  loans?: LoanRecord[];
   onPaidAdvanceRepaymentRecorded?: () => Promise<void>;
+  onPaidLoanRepaymentRecorded?: () => Promise<void>;
 }): Promise<PayrollRunRecord> {
   const { data, error } = await supabase.rpc("transition_payroll_run_status", {
     p_run_id:        params.run.id,
@@ -633,6 +643,51 @@ export async function transitionPayrollRun(params: {
     }
   }
 
+  // Record scheduled loan repayments once when payroll run is marked Paid
+  if (params.nextStatus === "Paid") {
+    const hasLoanLines = params.run.items.some(
+      (i) => (i.breakdown.loanLedgerItems ?? []).length > 0,
+    );
+    if (hasLoanLines) {
+      const loanList =
+        params.loans ?? (await fetchLoans(params.companyId).catch(() => []));
+      const loanMap = new Map(loanList.map((l) => [l.id, l]));
+      const today = new Date().toISOString().slice(0, 10);
+      let recordedLoanAny = false;
+
+      for (const item of params.run.items) {
+        for (const line of item.breakdown.loanLedgerItems ?? []) {
+          const loan = loanMap.get(line.id);
+          if (!loan) continue;
+          if (
+            loan.repayments.some(
+              (r) => r.payrollPeriodId === params.run.payrollPeriodId,
+            )
+          ) {
+            continue;
+          }
+          const remaining = Math.max(loan.totalRepayable - loan.recoveredAmount, 0);
+          const amount = Math.min(line.amount, remaining);
+          if (amount <= 0) continue;
+
+          await recordLoanRepaymentRow(params.companyId, loan, {
+            payrollPeriodId: params.run.payrollPeriodId,
+            date: today,
+            amount,
+            method: "Payroll Deduction",
+            reference: `RUN-${params.run.runNumber}`,
+            notes: `Auto-recovered in ${params.run.payrollPeriodName}`,
+          });
+          recordedLoanAny = true;
+        }
+      }
+
+      if (recordedLoanAny && params.onPaidLoanRepaymentRecorded) {
+        await params.onPaidLoanRepaymentRecorded();
+      }
+    }
+  }
+
   const updated = mapRunRow(data as unknown as PayrollRunRow, params.run.items);
   void logSystemNotification({
     companyId: params.companyId,
@@ -642,7 +697,7 @@ export async function transitionPayrollRun(params: {
         ? "success"
         : "warning",
     title: `Payroll Run #${params.run.runNumber} ${params.nextStatus}`,
-    message: `${params.run.payrollPeriodName} status changed to ${params.nextStatus} (${params.run.employeeCount} staff).`,
+    message: `${params.run.payrollPeriodName} status changed to ${params.nextStatus} (${params.run.totals.employeeCount} staff).`,
     actionPath: "/payroll",
     actorName: params.reviewerName,
   });

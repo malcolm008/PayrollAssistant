@@ -6,6 +6,7 @@ import type { AdvanceRecord } from "../types/advance";
 import type { Employee } from "../types/employees";
 import type { SalaryIncrementBatch } from "../types/increment";
 import type { CalendarDay } from "../types/leave";
+import type { LoanRecord } from "../types/loan";
 import type { PaymentMethod } from "../types/paymentMethod";
 import type { PaymentVariable } from "../types/paymentVariables";
 import type {
@@ -176,6 +177,7 @@ export interface CalculatePeriodPayrollInput {
   leaveCalendar: Record<string, CalendarDay[]>;
   statutory: CompanyStatutorySettings;
   advances: AdvanceRecord[];
+  loans?: LoanRecord[];
   incrementBatches: SalaryIncrementBatch[];
   paymentMethods: PaymentMethod[];
   bankAccounts: CompanyBankAccount[];
@@ -467,6 +469,60 @@ export function calculatePeriodPayroll(input: CalculatePeriodPayrollInput): {
       }
     }
 
+    // 8b. Scheduled Active Loan Recoveries (In-House, Tanzania Government e.g. HESLB, Third-Party)
+    const loanLedgerItems: CalculatedLineItem[] = [];
+    let loanLedger = 0;
+    const periodLoans = input.loans ?? [];
+    if (periodLoans.length > 0) {
+      const fullNameLower = `${emp.name} ${emp.surname}`.trim().toLowerCase();
+      for (const loan of periodLoans) {
+        if (
+          !["Approved", "Active", "Partially Repaid"].includes(loan.status) ||
+          !["Payroll Deduction", "Both"].includes(loan.repaymentMethod)
+        ) {
+          continue;
+        }
+        const matchesEmp =
+          (loan.employeeId && loan.employeeId === emp.id) ||
+          (emp.employeeNumber &&
+            loan.employeeNumber.toLowerCase() ===
+              emp.employeeNumber.toLowerCase()) ||
+          loan.employeeName.toLowerCase() === fullNameLower;
+        if (!matchesEmp) continue;
+
+        if (loan.firstDeductionMonth && loan.firstDeductionMonth > periodMonth) {
+          continue;
+        }
+        if (loan.repayments.some((r) => r.payrollPeriodId === period.id)) {
+          continue;
+        }
+
+        const remaining = round2(loan.totalRepayable - loan.recoveredAmount);
+        if (remaining <= 0) continue;
+
+        let planned = 0;
+        if (loan.deductionMode === "percent_basic") {
+          planned = round2(basicSalary * (Number(loan.deductionPercent || 0) / 100));
+        } else if (loan.deductionMode === "percent_gross") {
+          planned = round2(grossPay * (Number(loan.deductionPercent || 0) / 100));
+        } else {
+          planned = round2(Number(loan.monthlyDeduction || 0));
+        }
+
+        const installment = round2(Math.min(planned, remaining));
+        if (installment <= 0) continue;
+
+        loanLedgerItems.push({
+          id: loan.id,
+          label: `${loan.loanTypeName}${loan.lenderName ? ` — ${loan.lenderName}` : ""} (${loan.loanCode})`,
+          amount: installment,
+          category: loan.loanCategory,
+          reference: loan.loanCode,
+        });
+        loanLedger = round2(loanLedger + installment);
+      }
+    }
+
     // 9. Totals & Net Pay
     const totalDeductions = round2(
       paye +
@@ -476,7 +532,8 @@ export function calculatePeriodPayroll(input: CalculatePeriodPayrollInput): {
         dedRes.total +
         billRes.total +
         advRes.total +
-        advanceLedger,
+        advanceLedger +
+        loanLedger,
     );
     const netPay = round2(grossPay - totalDeductions);
 
@@ -553,6 +610,7 @@ export function calculatePeriodPayroll(input: CalculatePeriodPayrollInput): {
       billsInput: billRes.total,
       advancesInput: advRes.total,
       advanceLedger,
+      loanLedger,
       totalDeductions,
 
       netPay,
@@ -574,6 +632,7 @@ export function calculatePeriodPayroll(input: CalculatePeriodPayrollInput): {
         billItems: billRes.items,
         advanceInputItems: advRes.items,
         advanceLedgerItems,
+        loanLedgerItems,
         attendance: {
           daysBasis: timeSettings.daysBasis,
           basisDays,
@@ -664,7 +723,8 @@ export function summarizePayrollItems(
         item.deductionsInput +
         item.billsInput +
         item.advancesInput +
-        item.advanceLedger,
+        item.advanceLedger +
+        (item.loanLedger ?? 0),
     );
     totals.totalDeductions = round2(totals.totalDeductions + item.totalDeductions);
     totals.totalNetPay = round2(totals.totalNetPay + item.netPay);
