@@ -32,6 +32,8 @@ interface StatutorySettingsRow {
   trade_union_fixed: number | string;
   pf_deductible_from_tax: boolean;
   include_advance_ledger: boolean;
+  include_loan_ledger?: boolean;
+  protect_net_pay?: boolean;
 }
 
 interface PayrollRunRow {
@@ -94,6 +96,7 @@ interface PayrollRunItemRow {
   bills_input: number | string;
   advances_input: number | string;
   advance_ledger: number | string;
+  loan_ledger?: number | string;
   total_deductions: number | string;
   net_pay: number | string;
   wcf_employer: number | string;
@@ -118,6 +121,8 @@ const STATUTORY_COLUMNS = [
   "trade_union_fixed",
   "pf_deductible_from_tax",
   "include_advance_ledger",
+  "include_loan_ledger",
+  "protect_net_pay",
 ].join(", ");
 
 const RUN_COLUMNS = [
@@ -180,6 +185,7 @@ const ITEM_COLUMNS = [
   "bills_input",
   "advances_input",
   "advance_ledger",
+  "loan_ledger",
   "total_deductions",
   "net_pay",
   "wcf_employer",
@@ -205,6 +211,8 @@ function mapStatutoryRow(row: StatutorySettingsRow): CompanyStatutorySettings {
     tradeUnionFixed:      Number(row.trade_union_fixed ?? 0),
     pfDeductibleFromTax:  Boolean(row.pf_deductible_from_tax),
     includeAdvanceLedger: Boolean(row.include_advance_ledger),
+    includeLoanLedger:    row.include_loan_ledger ?? true,
+    protectNetPay:        row.protect_net_pay ?? true,
   };
 }
 
@@ -281,10 +289,13 @@ function mapRunItem(
         : "Processed";
 
   const netPay = Number(row.net_pay || 0);
-  const loanLedger = (breakdown.loanLedgerItems ?? []).reduce(
-    (s, i) => s + Number(i.amount || 0),
-    0,
-  );
+  const loanLedger =
+    row.loan_ledger !== undefined && row.loan_ledger !== null
+      ? Number(row.loan_ledger)
+      : (breakdown.loanLedgerItems ?? []).reduce(
+          (s, i) => s + Number(i.amount || 0),
+          0,
+        );
 
   return {
     employeeId:               row.employee_id,
@@ -420,6 +431,8 @@ export async function upsertCompanyStatutorySettings(
         trade_union_fixed:      settings.tradeUnionFixed,
         pf_deductible_from_tax: settings.pfDeductibleFromTax,
         include_advance_ledger: settings.includeAdvanceLedger,
+        include_loan_ledger:    settings.includeLoanLedger,
+        protect_net_pay:        settings.protectNetPay,
         updated_by:             updatedBy ?? null,
         updated_at:             new Date().toISOString(),
       },
@@ -552,6 +565,7 @@ export async function saveProcessedPayrollRun(params: {
     bills_input:         item.billsInput,
     advances_input:      item.advancesInput,
     advance_ledger:      item.advanceLedger,
+    loan_ledger:         item.loanLedger ?? 0,
     total_deductions:    item.totalDeductions,
     net_pay:             item.netPay,
     wcf_employer:        item.wcfEmployer,
@@ -685,6 +699,16 @@ export async function transitionPayrollRun(params: {
       if (recordedLoanAny && params.onPaidLoanRepaymentRecorded) {
         await params.onPaidLoanRepaymentRecorded();
       }
+    }
+  }
+
+  // Refresh reversed advance & loan ledgers in UI if a Paid run was Voided
+  if (params.nextStatus === "Voided" && params.run.status === "Paid") {
+    if (params.onPaidAdvanceRepaymentRecorded) {
+      await params.onPaidAdvanceRepaymentRecorded();
+    }
+    if (params.onPaidLoanRepaymentRecorded) {
+      await params.onPaidLoanRepaymentRecorded();
     }
   }
 

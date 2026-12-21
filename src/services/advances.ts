@@ -181,7 +181,7 @@ export async function fetchAdvances(companyId: string): Promise<AdvanceRecord[]>
 export async function createAdvanceRow(
   companyId: string,
   data: CreateAdvancePayload,
-  status: "Draft" | "Pending Approval" | "Approved" = "Draft",
+  status: "Draft" | "Pending Approval" | "Approved" | "Paid" = "Draft",
   actorName?: string,
 ): Promise<AdvanceRecord> {
   const now = new Date().toISOString();
@@ -210,8 +210,9 @@ export async function createAdvanceRow(
       notes:                 (data.notes ?? "").trim(),
       status,
       submitted_at:          status === "Pending Approval" ? now : null,
-      approved_at:           status === "Approved" ? now : null,
-      approved_by:           status === "Approved" ? (actorName ?? "Auto-approved") : null,
+      approved_at:           status === "Approved" || status === "Paid" ? now : null,
+      approved_by:           status === "Approved" || status === "Paid" ? (actorName ?? "Auto-approved") : null,
+      paid_at:               status === "Paid" ? now : null,
     })
     .select(ADVANCE_COLUMNS)
     .single();

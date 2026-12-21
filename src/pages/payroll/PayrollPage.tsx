@@ -948,7 +948,8 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
                         item.deductionsInput +
                         item.billsInput +
                         item.advancesInput +
-                        item.advanceLedger;
+                        item.advanceLedger +
+                        (item.loanLedger ?? 0);
 
                       return (
                         <tr

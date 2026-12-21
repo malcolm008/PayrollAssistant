@@ -237,6 +237,52 @@ export function StatutorySettingsModal({
                 </p>
               </div>
             </label>
+
+            <label className="flex items-start gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-3.5 text-xs">
+              <input
+                type="checkbox"
+                disabled={!canEdit || saving}
+                checked={draft.includeLoanLedger ?? true}
+                onChange={(e) =>
+                  setDraft((c) => ({
+                    ...c,
+                    includeLoanLedger: e.target.checked,
+                  }))
+                }
+                className="mt-0.5 h-4 w-4 accent-[var(--color-brand)]"
+              />
+              <div>
+                <p className="font-medium text-[var(--color-text)]">
+                  Auto-deduct Scheduled Employee Loans (In-House, HESLB &amp; 3rd-Party)
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
+                  Automatically calculates fixed or percentage-based loan installments due in this period and records loan repayments when payroll is marked Paid.
+                </p>
+              </div>
+            </label>
+
+            <label className="flex items-start gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] p-3.5 text-xs">
+              <input
+                type="checkbox"
+                disabled={!canEdit || saving}
+                checked={draft.protectNetPay ?? true}
+                onChange={(e) =>
+                  setDraft((c) => ({
+                    ...c,
+                    protectNetPay: e.target.checked,
+                  }))
+                }
+                className="mt-0.5 h-4 w-4 accent-[var(--color-brand)]"
+              />
+              <div>
+                <p className="font-medium text-[var(--color-text)]">
+                  Protect Take-Home Pay (Prevent Negative Net Pay from Loans &amp; Advances)
+                </p>
+                <p className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
+                  Deduces statutory taxes &amp; pensions first, then allocates Government Loans (HESLB), Other Loans, and Advances up to available net pay — carrying any shortfall forward automatically.
+                </p>
+              </div>
+            </label>
           </section>
 
           {error && (

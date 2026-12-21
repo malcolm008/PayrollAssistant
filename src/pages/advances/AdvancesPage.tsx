@@ -139,7 +139,7 @@ export function AdvancesPage() {
       advances.filter(
         (item) =>
           item.recovered < item.amount &&
-          ["Paid", "Partially Recovered"].includes(item.status),
+          ["Approved", "Paid", "Partially Recovered"].includes(item.status),
       ).length,
     [advances],
   );
@@ -505,7 +505,7 @@ export function AdvancesPage() {
                           )}
 
                           {canManage &&
-                            ["Paid", "Partially Recovered"].includes(
+                            ["Approved", "Paid", "Partially Recovered"].includes(
                               advance.status,
                             ) && (
                               <button

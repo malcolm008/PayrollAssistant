@@ -24,6 +24,8 @@ export interface SupportTicket {
   contactPhone: string;
   pageContext: string;
   status: SupportStatus;
+  emailSentAt?: string;
+  emailError?: string;
   createdAt: string;
   updatedAt: string;
 }

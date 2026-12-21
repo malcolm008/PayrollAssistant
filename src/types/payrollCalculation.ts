@@ -21,6 +21,8 @@ export interface CompanyStatutorySettings {
   tradeUnionFixed: number;
   pfDeductibleFromTax: boolean;
   includeAdvanceLedger: boolean;
+  includeLoanLedger: boolean;
+  protectNetPay: boolean;
 }
 
 export const DEFAULT_STATUTORY_SETTINGS: CompanyStatutorySettings = {
@@ -39,6 +41,8 @@ export const DEFAULT_STATUTORY_SETTINGS: CompanyStatutorySettings = {
   tradeUnionFixed: 0,
   pfDeductibleFromTax: false,
   includeAdvanceLedger: true,
+  includeLoanLedger: true,
+  protectNetPay: true,
 };
 
 export interface CalculatedLineItem {
@@ -95,6 +99,12 @@ export interface CalculatedPayrollBreakdown {
     bankName?: string;
     accountType?: string;
     bankAccountNumber?: string;
+  };
+  netPayProtection?: {
+    applied: boolean;
+    requestedLedgerTotal: number;
+    appliedLedgerTotal: number;
+    deferredAmount: number;
   };
 }
 

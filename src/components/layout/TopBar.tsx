@@ -173,7 +173,7 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
                         className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-[var(--color-brand)] transition-colors hover:bg-[var(--color-surface-hover)]"
                       >
                         <CheckCheck size={13} />
-                        Mark read
+                        Read All
                       </button>
                     )}
                     <button

@@ -213,14 +213,12 @@ export function calculateLoanInstallmentForPayroll(
   const remaining = Math.max(0, Number(loan.totalRepayable) - Number(loan.recoveredAmount));
   if (remaining <= 0) return 0;
 
-  let planned = 0;
-  if (loan.deductionMode === "percent_basic") {
-    planned = basicSalary * (Number(loan.deductionPercent || 0) / 100);
-  } else if (loan.deductionMode === "percent_gross") {
-    planned = grossPay * (Number(loan.deductionPercent || 0) / 100);
-  } else {
-    planned = Number(loan.monthlyDeduction || 0);
-  }
+  const planned =
+    loan.deductionMode === "percent_basic"
+      ? basicSalary * (Number(loan.deductionPercent || 0) / 100)
+      : loan.deductionMode === "percent_gross"
+        ? grossPay * (Number(loan.deductionPercent || 0) / 100)
+        : Number(loan.monthlyDeduction || 0);
 
   const rounded = Math.round((planned + Number.EPSILON) * 100) / 100;
   return Math.max(0, Math.min(rounded, remaining));
@@ -453,6 +451,44 @@ export async function recordLoanRepaymentRow(
   ]);
 
   return { repayment: mappedRepayment, updatedLoan };
+}
+
+export async function updateLoanTermsRow(
+  companyId: string,
+  loan: LoanRecord,
+  patch: {
+    lenderName: string;
+    externalReference: string;
+    remittanceAccount: string;
+    repaymentMethod: LoanRepaymentMethod;
+    deductionMode: LoanDeductionMode;
+    deductionPercent: number;
+    monthlyDeduction: number;
+    firstDeductionMonth: string;
+    notes: string;
+  },
+): Promise<LoanRecord> {
+  const { data, error } = await supabase
+    .from("loans")
+    .update({
+      lender_name: patch.lenderName.trim(),
+      external_reference: patch.externalReference.trim(),
+      remittance_account: patch.remittanceAccount.trim(),
+      repayment_method: patch.repaymentMethod,
+      deduction_mode: patch.deductionMode,
+      deduction_percent: Number(patch.deductionPercent || 0),
+      monthly_deduction: Number(patch.monthlyDeduction || 0),
+      first_deduction_month: patch.firstDeductionMonth,
+      notes: patch.notes.trim(),
+      updated_at: new Date().toISOString(),
+    })
+    .eq("id", loan.id)
+    .eq("company_id", companyId)
+    .select(LOAN_COLUMNS)
+    .single();
+
+  if (error) throw new Error(error.message);
+  return mapLoan(data as unknown as LoanRow, loan.repayments);
 }
 
 export async function deleteLoanRow(

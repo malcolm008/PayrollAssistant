@@ -95,7 +95,7 @@ export function AdvanceProvider({
     async (
       data: CreateAdvanceInput,
       submitForApproval = false,
-      initialStatus?: "Draft" | "Pending Approval" | "Approved",
+      initialStatus?: "Draft" | "Pending Approval" | "Approved" | "Paid",
     ): Promise<AdvanceRecord> => {
       if (!companyId) throw new Error("No active company selected.");
       const status =

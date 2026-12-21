@@ -44,7 +44,7 @@ export default function AdvanceRepayment({
       advances.filter(
         (advance) =>
           advance.recovered < advance.amount &&
-          ["Paid", "Partially Recovered"].includes(advance.status),
+          ["Approved", "Paid", "Partially Recovered"].includes(advance.status),
       ),
     [advances],
   );

@@ -3,7 +3,7 @@ import type { AllowanceCalculationMethod, AllowanceType } from "../types/allowan
 import type { DeductionCalculationMethod, DeductionType } from "../types/deduction";
 import type { LeaveCalculation, LeaveType } from "../types/leave";
 import type { LoanCategory, LoanDeductionMode, LoanRepaymentMethod, LoanType } from "../types/loan";
-import type { AdvanceType, RepaymentMethod } from "../types/advanceTypes";
+import type { AdvanceMaxAmountMode, AdvanceType, RepaymentMethod } from "../types/advanceTypes";
 
 type ConfigTable =
   | "allowance_types"
@@ -294,6 +294,7 @@ interface AdvanceRow {
   description: string;
   repayment_method: RepaymentMethod;
   max_amount: number | string | null;
+  max_amount_mode?: AdvanceMaxAmountMode;
   max_installments: number | null;
   requires_approval: boolean;
   active: boolean;
@@ -305,23 +306,28 @@ export const advanceTypeService = createTypeService<
   Omit<AdvanceType, "id">
 >({
   table: "advance_types",
-  columns: "id, code, name, description, repayment_method, max_amount, max_installments, requires_approval, active",
+  columns: "id, code, name, description, repayment_method, max_amount, max_amount_mode, max_installments, requires_approval, active",
   duplicateMessage: "An advance type with this code already exists.",
-  toModel: (row) => ({
-    id:               row.id,
-    code:             row.code,
-    name:             row.name,
-    description:      row.description ?? "",
-    repaymentMethod:  row.repayment_method,
-    maxAmount:        optNum(row.max_amount),
-    maxInstallments:  optNum(row.max_installments),
-    requiresApproval: row.requires_approval,
-    active:           row.active,
-  }),
+  toModel: (row) => {
+    const rawMax = optNum(row.max_amount);
+    return {
+      id:               row.id,
+      code:             row.code,
+      name:             row.name,
+      description:      row.description ?? "",
+      repaymentMethod:  row.repayment_method,
+      maxAmount:        rawMax,
+      maxAmountMode:    row.max_amount_mode ?? (rawMax !== undefined && rawMax <= 1 ? "percent_salary" : "fixed_amount"),
+      maxInstallments:  optNum(row.max_installments),
+      requiresApproval: row.requires_approval,
+      active:           row.active,
+    };
+  },
   toPayload: (data) => {
     const patch = basePatch(data);
     if (data.repaymentMethod !== undefined) patch.repayment_method = data.repaymentMethod;
     if ("maxAmount" in data) patch.max_amount = data.maxAmount ?? null;
+    if (data.maxAmountMode !== undefined) patch.max_amount_mode = data.maxAmountMode;
     if ("maxInstallments" in data) patch.max_installments = data.maxInstallments ?? null;
     if (data.requiresApproval !== undefined) patch.requires_approval = data.requiresApproval;
     return patch;

@@ -1,5 +1,6 @@
 import {
   CheckCircle2,
+  Edit3,
   PauseCircle,
   PlayCircle,
   Plus,
@@ -10,13 +11,17 @@ import {
 import { useState } from "react";
 
 import { Button } from "../../components/ui/Button";
+import { usePayrollPeriod } from "../../hooks/usePayrollPeriod";
 import {
   deleteLoanRow,
   recordLoanRepaymentRow,
   updateLoanStatusRow,
+  updateLoanTermsRow,
 } from "../../services/loans";
 import {
   LOAN_CATEGORY_LABELS,
+  LOAN_DEDUCTION_MODE_LABELS,
+  type LoanDeductionMode,
   type LoanRecord,
   type LoanRepaymentMethod,
   type LoanStatus,
@@ -52,14 +57,41 @@ export function LoanDetailModal({
   onDeleted,
   onClose,
 }: LoanDetailModalProps) {
+  const { periods, activePeriod } = usePayrollPeriod();
+
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [showRejectBox, setShowRejectBox] = useState(false);
   const [rejectReason, setRejectReason] = useState("");
 
+  // Edit terms state
+  const [showEditTerms, setShowEditTerms] = useState(false);
+  const [editLender, setEditLender] = useState(loan.lenderName);
+  const [editExtRef, setEditExtRef] = useState(loan.externalReference);
+  const [editRemittance, setEditRemittance] = useState(loan.remittanceAccount);
+  const [editRepayMethod, setEditRepayMethod] =
+    useState<LoanRepaymentMethod>(loan.repaymentMethod);
+  const [editDedMode, setEditDedMode] = useState<LoanDeductionMode>(
+    loan.deductionMode,
+  );
+  const [editDedPercent, setEditDedPercent] = useState(
+    String(loan.deductionPercent || 0),
+  );
+  const [editMonthlyDed, setEditMonthlyDed] = useState(
+    String(loan.monthlyDeduction || 0),
+  );
+  const [editFirstMonth, setEditFirstMonth] = useState(
+    loan.firstDeductionMonth,
+  );
+  const [editNotes, setEditNotes] = useState(loan.notes);
+
+  // Manual repayment state
   const [showRepayForm, setShowRepayForm] = useState(false);
   const [repayDate, setRepayDate] = useState(() =>
     new Date().toISOString().slice(0, 10),
+  );
+  const [repayPeriodId, setRepayPeriodId] = useState(
+    () => activePeriod?.id ?? "",
   );
   const [repayAmount, setRepayAmount] = useState("");
   const [repayMethod, setRepayMethod] =
@@ -72,6 +104,10 @@ export function LoanDetailModal({
     loan.totalRepayable > 0
       ? Math.min(100, Math.round((loan.recoveredAmount / loan.totalRepayable) * 100))
       : 0;
+
+  const canEditTerms =
+    canManage &&
+    !["Fully Repaid", "Rejected", "Cancelled"].includes(loan.status);
 
   const transition = async (next: LoanStatus, reason?: string) => {
     if (busy) return;
@@ -93,6 +129,35 @@ export function LoanDetailModal({
     }
   };
 
+  const handleSaveTerms = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canEditTerms || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      const updated = await updateLoanTermsRow(companyId, loan, {
+        lenderName: editLender,
+        externalReference: editExtRef,
+        remittanceAccount: editRemittance,
+        repaymentMethod: editRepayMethod,
+        deductionMode: editDedMode,
+        deductionPercent:
+          editDedMode === "fixed_amount" ? 0 : Number(editDedPercent || 0),
+        monthlyDeduction: Number(editMonthlyDed || 0),
+        firstDeductionMonth: editFirstMonth,
+        notes: editNotes,
+      });
+      onUpdated(updated);
+      setShowEditTerms(false);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to update loan terms.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleRecordPayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -102,7 +167,9 @@ export function LoanDetailModal({
       return;
     }
     if (amt > remaining + 0.01) {
-      setError(`Repayment cannot exceed remaining balance (${formatTZS(remaining)}).`);
+      setError(
+        `Repayment cannot exceed remaining balance (${formatTZS(remaining)}).`,
+      );
       return;
     }
 
@@ -110,6 +177,7 @@ export function LoanDetailModal({
     setError("");
     try {
       const { updatedLoan } = await recordLoanRepaymentRow(companyId, loan, {
+        payrollPeriodId: repayPeriodId || undefined,
         date: repayDate,
         amount: amt,
         method: repayMethod,
@@ -330,22 +398,27 @@ export function LoanDetailModal({
                 </Button>
               )}
 
-              {(loan.status === "Active" || loan.status === "Partially Repaid") &&
+              {["Approved", "Active", "Partially Repaid"].includes(loan.status) &&
                 canManage && (
                   <>
+                    {loan.status !== "Approved" && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={() => void transition("Paused")}
+                      >
+                        <PauseCircle size={14} />
+                        Pause Deductions
+                      </Button>
+                    )}
                     <Button
                       type="button"
-                      variant="secondary"
                       disabled={busy}
-                      onClick={() => void transition("Paused")}
-                    >
-                      <PauseCircle size={14} />
-                      Pause Deductions
-                    </Button>
-                    <Button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => setShowRepayForm((v) => !v)}
+                      onClick={() => {
+                        setShowRepayForm((v) => !v);
+                        setShowEditTerms(false);
+                      }}
                     >
                       <Plus size={14} />
                       Record Manual Payment
@@ -365,6 +438,21 @@ export function LoanDetailModal({
                 >
                   <PlayCircle size={14} />
                   Resume Payroll Deductions
+                </Button>
+              )}
+
+              {canEditTerms && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    setShowEditTerms((v) => !v);
+                    setShowRepayForm(false);
+                  }}
+                >
+                  <Edit3 size={13} />
+                  Edit Terms
                 </Button>
               )}
             </div>
@@ -407,6 +495,157 @@ export function LoanDetailModal({
             </div>
           )}
 
+          {showEditTerms && (
+            <form
+              onSubmit={handleSaveTerms}
+              className="space-y-3 rounded-lg border border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] p-4"
+            >
+              <h4 className="text-xs font-semibold text-[var(--color-text)]">
+                Adjust Loan Terms &amp; Payroll Deduction Rule
+              </h4>
+              <div className="grid gap-3 sm:grid-cols-3">
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-[var(--color-text-muted)]">
+                    Lender
+                  </span>
+                  <input
+                    type="text"
+                    value={editLender}
+                    onChange={(e) => setEditLender(e.target.value)}
+                    className="h-9 w-full rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text)]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-[var(--color-text-muted)]">
+                    External Ref
+                  </span>
+                  <input
+                    type="text"
+                    value={editExtRef}
+                    onChange={(e) => setEditExtRef(e.target.value)}
+                    className="h-9 w-full rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2.5 font-mono text-xs text-[var(--color-text)]"
+                  />
+                </label>
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-[var(--color-text-muted)]">
+                    Remittance / GePG Control No.
+                  </span>
+                  <input
+                    type="text"
+                    value={editRemittance}
+                    onChange={(e) => setEditRemittance(e.target.value)}
+                    className="h-9 w-full rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2.5 font-mono text-xs text-[var(--color-text)]"
+                  />
+                </label>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-4">
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-[var(--color-text-muted)]">
+                    Repayment Channel
+                  </span>
+                  <select
+                    value={editRepayMethod}
+                    onChange={(e) =>
+                      setEditRepayMethod(e.target.value as LoanRepaymentMethod)
+                    }
+                    className="h-9 w-full rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text)]"
+                  >
+                    <option value="Payroll Deduction">Payroll Deduction</option>
+                    <option value="Manual">Manual</option>
+                    <option value="Both">Both</option>
+                  </select>
+                </label>
+
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-[var(--color-text-muted)]">
+                    Deduction Mode
+                  </span>
+                  <select
+                    value={editDedMode}
+                    onChange={(e) =>
+                      setEditDedMode(e.target.value as LoanDeductionMode)
+                    }
+                    className="h-9 w-full rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text)]"
+                  >
+                    {(
+                      Object.keys(
+                        LOAN_DEDUCTION_MODE_LABELS,
+                      ) as LoanDeductionMode[]
+                    ).map((m) => (
+                      <option key={m} value={m}>
+                        {LOAN_DEDUCTION_MODE_LABELS[m]}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                {editDedMode === "fixed_amount" ? (
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-[var(--color-text-muted)]">
+                      Monthly Deduction (TZS)
+                    </span>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      value={editMonthlyDed}
+                      onChange={(e) => setEditMonthlyDed(e.target.value)}
+                      className="h-9 w-full rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2.5 font-mono text-xs text-[var(--color-text)]"
+                    />
+                  </label>
+                ) : (
+                  <label className="block">
+                    <span className="mb-1 block text-[11px] text-[var(--color-text-muted)]">
+                      Deduction Rate (%)
+                    </span>
+                    <input
+                      type="number"
+                      min={0.1}
+                      max={100}
+                      step={0.1}
+                      value={editDedPercent}
+                      onChange={(e) => setEditDedPercent(e.target.value)}
+                      className="h-9 w-full rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2.5 font-mono text-xs text-[var(--color-text)]"
+                    />
+                  </label>
+                )}
+
+                <label className="block">
+                  <span className="mb-1 block text-[11px] text-[var(--color-text-muted)]">
+                    First Deduction Month
+                  </span>
+                  <input
+                    type="month"
+                    value={editFirstMonth}
+                    onChange={(e) => setEditFirstMonth(e.target.value)}
+                    className="h-9 w-full rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text)]"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={editNotes}
+                  onChange={(e) => setEditNotes(e.target.value)}
+                  placeholder="Notes"
+                  className="h-9 flex-1 rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3 text-xs text-[var(--color-text)]"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => setShowEditTerms(false)}
+                >
+                  Cancel
+                </Button>
+                <Button type="submit" loading={busy}>
+                  Save Terms
+                </Button>
+              </div>
+            </form>
+          )}
+
           {showRepayForm && (
             <form
               onSubmit={handleRecordPayment}
@@ -442,6 +681,21 @@ export function LoanDetailModal({
                   <option value="Manual">Manual</option>
                   <option value="Payroll Deduction">Payroll Deduction</option>
                 </select>
+                <select
+                  value={repayPeriodId}
+                  onChange={(e) => setRepayPeriodId(e.target.value)}
+                  className="h-9 rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text)]"
+                  title="Prevents double-deduction for this payroll period when linked"
+                >
+                  <option value="">No payroll period link</option>
+                  {periods.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      Covers: {p.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-[180px_1fr_auto]">
                 <input
                   type="text"
                   value={repayRef}
@@ -449,14 +703,12 @@ export function LoanDetailModal({
                   placeholder="Receipt / Slip Ref"
                   className="h-9 rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2.5 font-mono text-xs text-[var(--color-text)]"
                 />
-              </div>
-              <div className="flex items-center gap-2">
                 <input
                   type="text"
                   value={repayNotes}
                   onChange={(e) => setRepayNotes(e.target.value)}
                   placeholder="Notes (optional)"
-                  className="h-9 flex-1 rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3 text-xs text-[var(--color-text)]"
+                  className="h-9 rounded-[4px] border border-[var(--color-border-strong)] bg-[var(--color-surface)] px-3 text-xs text-[var(--color-text)]"
                 />
                 <Button type="submit" loading={busy}>
                   Save Payment

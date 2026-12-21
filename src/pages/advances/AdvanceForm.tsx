@@ -1,13 +1,16 @@
 import { useMemo, useState } from "react";
-import { ArrowLeft, CheckCircle2, FileText, Info } from "lucide-react";
+import { ArrowLeft, CheckCircle2, FileText, Info, ShieldAlert } from "lucide-react";
 
 import { Button } from "../../components/ui/Button";
 import { Input } from "../../components/ui/Input";
 import { Field, FormError, inputClass } from "../../components/ui/RecordModal";
 import { useAdvances } from "../../hooks/useAdvances";
+import { useAuth } from "../../hooks/useAuth";
 import { useEmployees } from "../../hooks/useEmployees";
 import { usePayrollPeriod } from "../../hooks/usePayrollPeriod";
+import { canApproveTask } from "../../lib/permissions";
 import type { RepaymentMethod } from "../../types/advance";
+import { resolveAdvanceMaxLimit } from "../../types/advanceTypes";
 
 interface AdvanceFormProps {
   onCancel: () => void;
@@ -20,6 +23,8 @@ const REPAYMENT_METHODS: RepaymentMethod[] = [
   "Both",
 ];
 
+const CUSTOM_TYPE_ID = "__custom__";
+
 const formatTZS = (value: number) =>
   new Intl.NumberFormat("en-TZ", {
     style: "currency",
@@ -31,6 +36,8 @@ export default function AdvanceForm({
   onCancel,
   onCreated,
 }: AdvanceFormProps) {
+  const { user } = useAuth();
+  const canApproveAdvance = canApproveTask(user, "advance");
   const {
     advanceTypes,
     advanceTypesLoading,
@@ -63,10 +70,14 @@ export default function AdvanceForm({
   const [manualSalary, setManualSalary] = useState("");
 
   const [selectedTypeId, setSelectedTypeId] = useState(
-    configuredTypes[0]?.id ?? "",
+    configuredTypes[0]?.id ?? CUSTOM_TYPE_ID,
   );
+  const [customTypeName, setCustomTypeName] = useState("");
+  const [overridePolicy, setOverridePolicy] = useState(false);
+
   const [amount, setAmount] = useState("");
   const [installments, setInstallments] = useState("1");
+  const [customInstallmentAmount, setCustomInstallmentAmount] = useState("");
   const [repaymentMethod, setRepaymentMethod] = useState<RepaymentMethod>(
     configuredTypes[0]?.repaymentMethod ?? "Payroll Deduction",
   );
@@ -80,13 +91,16 @@ export default function AdvanceForm({
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
-  const activeType = useMemo(
-    () =>
+  const isCustomType = selectedTypeId === CUSTOM_TYPE_ID;
+
+  const activeType = useMemo(() => {
+    if (isCustomType) return null;
+    return (
       configuredTypes.find((item) => item.id === selectedTypeId) ??
       configuredTypes[0] ??
-      null,
-    [configuredTypes, selectedTypeId],
-  );
+      null
+    );
+  }, [configuredTypes, isCustomType, selectedTypeId]);
 
   const selectedEmployee = useMemo(
     () =>
@@ -96,15 +110,27 @@ export default function AdvanceForm({
     [activeEmployees, employeeId],
   );
 
+  const effectiveSalary = selectedEmployee
+    ? Number(selectedEmployee.salary || 0)
+    : Number(manualSalary || 0);
+
+  const maxCapInfo = useMemo(() => {
+    if (!activeType) return { limitTzs: null, isPercent: false, percentValue: null };
+    return resolveAdvanceMaxLimit(activeType, effectiveSalary);
+  }, [activeType, effectiveSalary]);
+
   const handleTypeChange = (typeId: string) => {
     setSelectedTypeId(typeId);
     setError("");
+    if (typeId === CUSTOM_TYPE_ID) return;
+
     const found = configuredTypes.find((item) => item.id === typeId);
     if (found) {
       setRepaymentMethod(found.repaymentMethod);
       if (
         found.maxInstallments &&
-        Number(installments) > found.maxInstallments
+        Number(installments) > found.maxInstallments &&
+        !overridePolicy
       ) {
         setInstallments(String(found.maxInstallments));
       }
@@ -113,12 +139,32 @@ export default function AdvanceForm({
 
   const numericAmount = Number(amount) || 0;
   const numericInstallments = Math.max(1, Math.round(Number(installments) || 1));
-  const installmentAmount =
-    numericAmount > 0 ? Math.round(numericAmount / numericInstallments) : 0;
+  const installmentAmount = useMemo(() => {
+    if (customInstallmentAmount.trim()) {
+      const parsed = Number(customInstallmentAmount);
+      if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    }
+    return numericAmount > 0
+      ? Math.round(numericAmount / numericInstallments)
+      : 0;
+  }, [customInstallmentAmount, numericAmount, numericInstallments]);
 
   const requiresApproval = activeType ? activeType.requiresApproval : true;
+  const policyLockedRepayment =
+    Boolean(activeType) &&
+    !overridePolicy &&
+    activeType?.repaymentMethod !== "Both";
 
-  const submit = async (mode: "draft" | "register") => {
+  const availableRepaymentMethods: RepaymentMethod[] =
+    activeType && !overridePolicy
+      ? activeType.repaymentMethod === "Both"
+        ? REPAYMENT_METHODS
+        : [activeType.repaymentMethod]
+      : REPAYMENT_METHODS;
+
+  const submit = async (
+    mode: "draft" | "register" | "approve_now",
+  ) => {
     if (saving) return;
     setError("");
 
@@ -134,19 +180,18 @@ export default function AdvanceForm({
     const position = selectedEmployee
       ? selectedEmployee.jobTitle
       : manualPosition.trim();
-    const basicSalary = selectedEmployee
-      ? Number(selectedEmployee.salary || 0)
-      : Number(manualSalary || 0);
+
+    const typeLabel = activeType
+      ? activeType.name
+      : customTypeName.trim();
 
     if (!employeeName) {
       setError("Select an employee or enter the employee name.");
       return;
     }
 
-    if (!activeType) {
-      setError(
-        "No active advance types are configured. Add one under Payroll Configuration → Advance Types first.",
-      );
+    if (!typeLabel) {
+      setError("Select an active advance type or enter a custom advance name.");
       return;
     }
 
@@ -155,25 +200,40 @@ export default function AdvanceForm({
       return;
     }
 
-    if (
-      activeType.maxAmount !== undefined &&
-      activeType.maxAmount > 1 &&
-      numericAmount > activeType.maxAmount
-    ) {
-      setError(
-        `${activeType.name} has a maximum limit of ${formatTZS(activeType.maxAmount)}.`,
-      );
-      return;
-    }
+    if (activeType && !overridePolicy) {
+      if (
+        maxCapInfo.limitTzs !== null &&
+        maxCapInfo.limitTzs > 0 &&
+        numericAmount > maxCapInfo.limitTzs
+      ) {
+        const capDesc = maxCapInfo.isPercent
+          ? `${maxCapInfo.percentValue}% of salary (${formatTZS(maxCapInfo.limitTzs)})`
+          : formatTZS(maxCapInfo.limitTzs);
+        setError(
+          `${activeType.name} limit is ${capDesc}. Enable policy override to bypass.`,
+        );
+        return;
+      }
 
-    if (
-      activeType.maxInstallments !== undefined &&
-      numericInstallments > activeType.maxInstallments
-    ) {
-      setError(
-        `${activeType.name} allows at most ${activeType.maxInstallments} installment(s).`,
-      );
-      return;
+      if (
+        activeType.maxInstallments !== undefined &&
+        numericInstallments > activeType.maxInstallments
+      ) {
+        setError(
+          `${activeType.name} allows at most ${activeType.maxInstallments} installment(s). Enable policy override to bypass.`,
+        );
+        return;
+      }
+
+      if (
+        activeType.repaymentMethod !== "Both" &&
+        repaymentMethod !== activeType.repaymentMethod
+      ) {
+        setError(
+          `${activeType.name} requires "${activeType.repaymentMethod}" repayment unless policy override is enabled.`,
+        );
+        return;
+      }
     }
 
     if (!firstDeductionMonth) {
@@ -181,12 +241,16 @@ export default function AdvanceForm({
       return;
     }
 
-    const initialStatus =
+    const initialStatus: "Draft" | "Pending Approval" | "Paid" =
       mode === "draft"
         ? "Draft"
-        : requiresApproval
-          ? "Pending Approval"
-          : "Approved";
+        : mode === "approve_now" || !requiresApproval
+          ? "Paid"
+          : "Pending Approval";
+
+    const auditNote = overridePolicy
+      ? `[Policy Override] ${notes.trim()}`.trim()
+      : notes.trim();
 
     setSaving(true);
 
@@ -194,21 +258,21 @@ export default function AdvanceForm({
       await createAdvance(
         {
           payrollPeriodId:     activePeriod?.id,
-          advanceTypeId:       activeType.id,
+          advanceTypeId:       activeType?.id,
           employeeNumber,
           employeeName,
           department,
           position,
-          basicSalary,
-          type:                activeType.name,
+          basicSalary:         effectiveSalary,
+          type:                typeLabel,
           amount:              numericAmount,
           repaymentMethod,
           installments:        numericInstallments,
           installmentAmount,
           firstDeductionMonth,
           requestDate,
-          reason:              reason.trim() || `${activeType.name} request`,
-          notes:               notes.trim() || undefined,
+          reason:              reason.trim() || `${typeLabel} request`,
+          notes:               auditNote || undefined,
         },
         initialStatus === "Pending Approval",
         initialStatus,
@@ -240,9 +304,6 @@ export default function AdvanceForm({
           <h2 className="text-lg font-semibold text-[var(--color-text)]">
             Register Advance
           </h2>
-          <p className="text-xs text-[var(--color-text-secondary)]">
-            Record a new employee advance using configured advance type rules.
-          </p>
         </div>
       </div>
 
@@ -263,12 +324,25 @@ export default function AdvanceForm({
               >
                 {activeEmployees.map((emp) => (
                   <option key={emp.id} value={emp.id}>
-                    {emp.employeeNumber} — {emp.name} {emp.surname} ({emp.department})
+                    {emp.employeeNumber} — {emp.name} {emp.surname} (
+                    {emp.department || "No dept"})
                   </option>
                 ))}
                 <option value="manual">Enter employee details manually</option>
               </select>
             </Field>
+
+            {selectedEmployee && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] px-3.5 py-2 text-xs text-[var(--color-text-secondary)]">
+                <span>
+                  {selectedEmployee.department || "Unassigned"} ·{" "}
+                  {selectedEmployee.jobTitle || "Staff"}
+                </span>
+                <span className="font-mono font-semibold text-[var(--color-text)]">
+                  Basic Salary: {formatTZS(effectiveSalary)}
+                </span>
+              </div>
+            )}
 
             {employeeId === "manual" && (
               <div className="grid gap-4 sm:grid-cols-2">
@@ -319,49 +393,116 @@ export default function AdvanceForm({
 
           {/* Advance Type & Terms */}
           <div className="space-y-4">
-            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
-              Advance Details
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                Advance Details &amp; Policy
+              </h3>
+
+              {activeType && (
+                <label className="flex cursor-pointer items-center gap-2 rounded-md border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text-secondary)]">
+                  <input
+                    type="checkbox"
+                    checked={overridePolicy}
+                    onChange={(e) => setOverridePolicy(e.target.checked)}
+                    className="accent-[var(--color-brand)]"
+                  />
+                  Override type limits
+                </label>
+              )}
+            </div>
+
+            {overridePolicy && (
+              <div className="flex items-center gap-2 rounded-lg border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/10 px-3 py-2 text-xs text-[var(--color-warning)]">
+                <ShieldAlert size={14} className="shrink-0" />
+                Manual policy override enabled — limits and repayment method
+                constraints from {activeType?.name} are unlocked.
+              </div>
+            )}
 
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Advance type" required>
                 <select
-                  value={activeType?.id ?? ""}
+                  value={isCustomType ? CUSTOM_TYPE_ID : activeType?.id ?? CUSTOM_TYPE_ID}
                   onChange={(e) => handleTypeChange(e.target.value)}
-                  disabled={advanceTypesLoading || configuredTypes.length === 0}
+                  disabled={advanceTypesLoading}
                   className={inputClass}
                 >
-                  {advanceTypesLoading ? (
+                  {advanceTypesLoading && (
                     <option value="">Loading advance types…</option>
-                  ) : configuredTypes.length === 0 ? (
-                    <option value="">No active advance types configured</option>
-                  ) : (
-                    configuredTypes.map((type) => (
-                      <option key={type.id} value={type.id}>
-                        {type.name} ({type.code})
-                      </option>
-                    ))
                   )}
-                </select>
-              </Field>
-
-              <Field label="Repayment method" required>
-                <select
-                  value={repaymentMethod}
-                  onChange={(e) =>
-                    setRepaymentMethod(e.target.value as RepaymentMethod)
-                  }
-                  className={inputClass}
-                >
-                  {REPAYMENT_METHODS.map((item) => (
-                    <option key={item} value={item}>
-                      {item}
+                  {configuredTypes.map((type) => (
+                    <option key={type.id} value={type.id}>
+                      {type.name} ({type.code})
                     </option>
                   ))}
+                  <option value={CUSTOM_TYPE_ID}>
+                    Custom / Manual Advance Type
+                  </option>
                 </select>
               </Field>
 
-              <Field label="Amount (TZS)" required>
+              {isCustomType ? (
+                <Field label="Custom advance type name" required>
+                  <Input
+                    value={customTypeName}
+                    onChange={(e) => setCustomTypeName(e.target.value)}
+                    placeholder="e.g. Medical Emergency Advance"
+                  />
+                </Field>
+              ) : (
+                <Field
+                  label="Repayment method"
+                  required
+                  hint={
+                    policyLockedRepayment
+                      ? `Fixed by ${activeType?.name} policy`
+                      : undefined
+                  }
+                >
+                  <select
+                    value={repaymentMethod}
+                    disabled={policyLockedRepayment}
+                    onChange={(e) =>
+                      setRepaymentMethod(e.target.value as RepaymentMethod)
+                    }
+                    className={inputClass}
+                  >
+                    {availableRepaymentMethods.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+
+              {isCustomType && (
+                <Field label="Repayment method" required>
+                  <select
+                    value={repaymentMethod}
+                    onChange={(e) =>
+                      setRepaymentMethod(e.target.value as RepaymentMethod)
+                    }
+                    className={inputClass}
+                  >
+                    {REPAYMENT_METHODS.map((item) => (
+                      <option key={item} value={item}>
+                        {item}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+
+              <Field
+                label="Amount (TZS)"
+                required
+                hint={
+                  maxCapInfo.limitTzs !== null && !overridePolicy
+                    ? `Policy cap: ${formatTZS(maxCapInfo.limitTzs)}`
+                    : undefined
+                }
+              >
                 <Input
                   type="number"
                   min="1"
@@ -375,17 +516,35 @@ export default function AdvanceForm({
               <Field
                 label="Installments (months)"
                 hint={
-                  activeType?.maxInstallments
-                    ? `Max ${activeType.maxInstallments} month(s) for ${activeType.name}`
+                  activeType?.maxInstallments && !overridePolicy
+                    ? `Max ${activeType.maxInstallments} month(s)`
                     : undefined
                 }
               >
                 <Input
                   type="number"
                   min="1"
-                  max={activeType?.maxInstallments}
+                  max={!overridePolicy ? activeType?.maxInstallments : undefined}
                   value={installments}
                   onChange={(e) => setInstallments(e.target.value)}
+                />
+              </Field>
+
+              <Field
+                label="Monthly installment override (optional)"
+                hint="Leave blank to divide evenly"
+              >
+                <Input
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={customInstallmentAmount}
+                  onChange={(e) => setCustomInstallmentAmount(e.target.value)}
+                  placeholder={
+                    numericAmount > 0
+                      ? String(Math.round(numericAmount / numericInstallments))
+                      : "Auto"
+                  }
                 />
               </Field>
 
@@ -440,22 +599,37 @@ export default function AdvanceForm({
             <Button
               type="button"
               variant="secondary"
-              onClick={() => submit("draft")}
-              disabled={saving || configuredTypes.length === 0}
+              onClick={() => void submit("draft")}
+              disabled={saving}
             >
               <FileText size={15} />
-              Save as Draft
+              Save Draft
             </Button>
 
             <Button
               type="button"
-              onClick={() => submit("register")}
+              variant={requiresApproval && canApproveAdvance ? "outline" : "primary"}
+              onClick={() => void submit("register")}
               loading={saving}
-              disabled={saving || configuredTypes.length === 0}
+              disabled={saving}
             >
               <CheckCircle2 size={15} />
-              {requiresApproval ? "Register (Requires Approval)" : "Register Advance"}
+              {requiresApproval
+                ? "Submit for Approval"
+                : "Register & Activate"}
             </Button>
+
+            {requiresApproval && canApproveAdvance && (
+              <Button
+                type="button"
+                onClick={() => void submit("approve_now")}
+                loading={saving}
+                disabled={saving}
+              >
+                <CheckCircle2 size={15} />
+                Approve &amp; Activate Now
+              </Button>
+            )}
           </div>
         </div>
 
@@ -488,7 +662,7 @@ export default function AdvanceForm({
               <div className="flex items-center justify-between py-2.5">
                 <dt className="text-[var(--color-text-muted)]">On register</dt>
                 <dd className="font-medium text-[var(--color-text)]">
-                  {requiresApproval ? "Pending Approval" : "Approved"}
+                  {requiresApproval ? "Pending Approval" : "Paid (Active)"}
                 </dd>
               </div>
             </dl>
@@ -508,24 +682,26 @@ export default function AdvanceForm({
               )}
 
               <ul className="mt-3 space-y-1.5 text-xs text-[var(--color-text-muted)]">
-                <li>• Default method: {activeType.repaymentMethod}</li>
+                <li>• Repayment rule: {activeType.repaymentMethod}</li>
                 <li>
                   • Max installments:{" "}
                   {activeType.maxInstallments
-                    ? `${activeType.maxInstallments} months`
+                    ? `${activeType.maxInstallments} month(s)`
                     : "No limit"}
                 </li>
                 <li>
                   • Max amount:{" "}
-                  {activeType.maxAmount !== undefined
-                    ? activeType.maxAmount <= 1
-                      ? `${Math.round(activeType.maxAmount * 100)}% of salary`
-                      : formatTZS(activeType.maxAmount)
+                  {maxCapInfo.limitTzs !== null
+                    ? maxCapInfo.isPercent
+                      ? `${maxCapInfo.percentValue}% of salary (${formatTZS(maxCapInfo.limitTzs)})`
+                      : formatTZS(maxCapInfo.limitTzs)
                     : "No limit"}
                 </li>
                 <li>
                   • Approval:{" "}
-                  {activeType.requiresApproval ? "Required" : "Not required"}
+                  {activeType.requiresApproval
+                    ? "Required before payroll deduction"
+                    : "Not required (auto-active)"}
                 </li>
               </ul>
             </div>

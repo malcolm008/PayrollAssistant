@@ -425,9 +425,8 @@ export function calculatePeriodPayroll(input: CalculatePeriodPayrollInput): {
     const billRes = collectDedItems(pInput?.billValues, "Bill");
     const advRes = collectDedItems(pInput?.advanceValues, "Advance");
 
-    // 8. Scheduled Advance Ledger Recoveries (not yet recorded for this period)
-    const advanceLedgerItems: CalculatedLineItem[] = [];
-    let advanceLedger = 0;
+    // 8. Collect Scheduled Advance Ledger Candidates
+    const advanceCandidates: CalculatedLineItem[] = [];
     if (statutory.includeAdvanceLedger) {
       const fullNameLower = `${emp.name} ${emp.surname}`.trim().toLowerCase();
       for (const adv of advances) {
@@ -459,23 +458,29 @@ export function calculatePeriodPayroll(input: CalculatePeriodPayrollInput): {
         );
         if (installment <= 0) continue;
 
-        advanceLedgerItems.push({
+        advanceCandidates.push({
           id: adv.id,
           label: `${adv.type} (${adv.advanceCode})`,
           amount: installment,
           reference: adv.advanceCode,
         });
-        advanceLedger = round2(advanceLedger + installment);
       }
     }
 
-    // 8b. Scheduled Active Loan Recoveries (In-House, Tanzania Government e.g. HESLB, Third-Party)
-    const loanLedgerItems: CalculatedLineItem[] = [];
-    let loanLedger = 0;
+    // 8b. Collect Scheduled Active Loan Candidates (Government / HESLB -> 3rd-Party -> In-House)
+    const loanCandidates: CalculatedLineItem[] = [];
     const periodLoans = input.loans ?? [];
-    if (periodLoans.length > 0) {
+    const includeLoans = statutory.includeLoanLedger ?? true;
+    if (includeLoans && periodLoans.length > 0) {
+      const categoryPriority = { government: 0, third_party: 1, in_house: 2 };
+      const sortedLoans = [...periodLoans].sort(
+        (a, b) =>
+          (categoryPriority[a.loanCategory] ?? 2) -
+          (categoryPriority[b.loanCategory] ?? 2),
+      );
       const fullNameLower = `${emp.name} ${emp.surname}`.trim().toLowerCase();
-      for (const loan of periodLoans) {
+
+      for (const loan of sortedLoans) {
         if (
           !["Approved", "Active", "Partially Repaid"].includes(loan.status) ||
           !["Payroll Deduction", "Both"].includes(loan.repaymentMethod)
@@ -500,40 +505,86 @@ export function calculatePeriodPayroll(input: CalculatePeriodPayrollInput): {
         const remaining = round2(loan.totalRepayable - loan.recoveredAmount);
         if (remaining <= 0) continue;
 
-        let planned = 0;
-        if (loan.deductionMode === "percent_basic") {
-          planned = round2(basicSalary * (Number(loan.deductionPercent || 0) / 100));
-        } else if (loan.deductionMode === "percent_gross") {
-          planned = round2(grossPay * (Number(loan.deductionPercent || 0) / 100));
-        } else {
-          planned = round2(Number(loan.monthlyDeduction || 0));
-        }
+        const planned =
+          loan.deductionMode === "percent_basic"
+            ? round2(basicSalary * (Number(loan.deductionPercent || 0) / 100))
+            : loan.deductionMode === "percent_gross"
+              ? round2(grossPay * (Number(loan.deductionPercent || 0) / 100))
+              : round2(Number(loan.monthlyDeduction || 0));
 
         const installment = round2(Math.min(planned, remaining));
         if (installment <= 0) continue;
 
-        loanLedgerItems.push({
+        loanCandidates.push({
           id: loan.id,
           label: `${loan.loanTypeName}${loan.lenderName ? ` — ${loan.lenderName}` : ""} (${loan.loanCode})`,
           amount: installment,
           category: loan.loanCategory,
           reference: loan.loanCode,
         });
-        loanLedger = round2(loanLedger + installment);
       }
     }
 
-    // 9. Totals & Net Pay
-    const totalDeductions = round2(
+    // 8c. Apply optional Net Pay Protection in priority order (Statutory Taxes first -> Gov Loans -> Other Loans -> Advances)
+    const mandatoryAndInputDeductions = round2(
       paye +
         pensionEmployee +
         pfEmployee +
         tradeUnionDues +
         dedRes.total +
         billRes.total +
-        advRes.total +
-        advanceLedger +
-        loanLedger,
+        advRes.total,
+    );
+
+    const requestedLedgerTotal = round2(
+      loanCandidates.reduce((s, c) => s + c.amount, 0) +
+        advanceCandidates.reduce((s, c) => s + c.amount, 0),
+    );
+
+    const loanLedgerItems: CalculatedLineItem[] = [];
+    const advanceLedgerItems: CalculatedLineItem[] = [];
+    let loanLedger = 0;
+    let advanceLedger = 0;
+
+    if (statutory.protectNetPay ?? true) {
+      let availableForLedgers = Math.max(
+        0,
+        round2(grossPay - mandatoryAndInputDeductions),
+      );
+
+      for (const lc of loanCandidates) {
+        if (availableForLedgers <= 0) break;
+        const applied = round2(Math.min(lc.amount, availableForLedgers));
+        if (applied <= 0) continue;
+        loanLedgerItems.push({ ...lc, amount: applied });
+        loanLedger = round2(loanLedger + applied);
+        availableForLedgers = round2(availableForLedgers - applied);
+      }
+
+      for (const ac of advanceCandidates) {
+        if (availableForLedgers <= 0) break;
+        const applied = round2(Math.min(ac.amount, availableForLedgers));
+        if (applied <= 0) continue;
+        advanceLedgerItems.push({ ...ac, amount: applied });
+        advanceLedger = round2(advanceLedger + applied);
+        availableForLedgers = round2(availableForLedgers - applied);
+      }
+    } else {
+      loanLedgerItems.push(...loanCandidates);
+      advanceLedgerItems.push(...advanceCandidates);
+      loanLedger = round2(loanCandidates.reduce((s, c) => s + c.amount, 0));
+      advanceLedger = round2(advanceCandidates.reduce((s, c) => s + c.amount, 0));
+    }
+
+    const appliedLedgerTotal = round2(loanLedger + advanceLedger);
+    const deferredLedgerAmount = Math.max(
+      0,
+      round2(requestedLedgerTotal - appliedLedgerTotal),
+    );
+
+    // 9. Totals & Net Pay
+    const totalDeductions = round2(
+      mandatoryAndInputDeductions + advanceLedger + loanLedger,
     );
     const netPay = round2(grossPay - totalDeductions);
 
@@ -671,6 +722,12 @@ export function calculatePeriodPayroll(input: CalculatePeriodPayrollInput): {
             : undefined,
           accountType: profile?.accountType,
           bankAccountNumber: profile?.bankAccountNumber || undefined,
+        },
+        netPayProtection: {
+          applied: deferredLedgerAmount > 0,
+          requestedLedgerTotal,
+          appliedLedgerTotal,
+          deferredAmount: deferredLedgerAmount,
         },
       },
     });

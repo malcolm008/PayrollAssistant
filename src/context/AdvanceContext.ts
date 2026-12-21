@@ -56,7 +56,7 @@ export interface AdvanceContextValue {
   createAdvance: (
     data: CreateAdvanceInput,
     submitForApproval?: boolean,
-    initialStatus?: "Draft" | "Pending Approval" | "Approved",
+    initialStatus?: "Draft" | "Pending Approval" | "Approved" | "Paid",
   ) => Promise<AdvanceRecord>;
 
   updateAdvanceStatus: (

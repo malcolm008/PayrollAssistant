@@ -291,12 +291,6 @@ export default function DashboardLeaveWorkspace({ companyId }: { companyId: stri
     { key: "calendar", title: "Edit Calendar", icon: CalendarDays },
     { key: "approvers", title: "Approving Managers", icon: Users },
     { key: "application", title: "Apply for Leave", icon: FileText },
-    {
-      key: "approvals",
-      title: "Review & Approve Leave",
-      icon: ShieldCheck,
-      badgeCount: pendingCount,
-    },
     { key: "outstanding", title: "Outstanding Leave", icon: ClockFading },
   ];
 

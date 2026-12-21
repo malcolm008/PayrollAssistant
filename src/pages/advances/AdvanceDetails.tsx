@@ -50,7 +50,7 @@ export default function AdvanceDetails({
   const canRepay =
     canManage &&
     outstanding > 0 &&
-    ["Paid", "Partially Recovered"].includes(advance.status);
+    ["Approved", "Paid", "Partially Recovered"].includes(advance.status);
 
   return (
     <ModalShell

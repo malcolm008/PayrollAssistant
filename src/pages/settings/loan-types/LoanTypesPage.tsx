@@ -12,9 +12,13 @@ import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { useLoanTypes } from "../../../hooks/useLoanTypes";
-import type {
-  LoanRepaymentMethod,
-  LoanType,
+import {
+  LOAN_CATEGORY_LABELS,
+  LOAN_DEDUCTION_MODE_LABELS,
+  type LoanCategory,
+  type LoanDeductionMode,
+  type LoanRepaymentMethod,
+  type LoanType,
 } from "../../../types/loan";
 
 export function LoanTypesPage() {
@@ -109,6 +113,10 @@ export function LoanTypesPage() {
               code: "",
               name: "",
               description: "",
+              loanCategory: "in_house",
+              defaultLenderName: "",
+              defaultDeductionMode: "fixed_amount",
+              defaultDeductionPercent: 0,
               repaymentMethod:
                 "Payroll Deduction",
               maxAmount: undefined,
@@ -198,7 +206,15 @@ export function LoanTypesPage() {
                   </th>
 
                   <th className="px-6 py-4 font-medium">
+                    Category
+                  </th>
+
+                  <th className="px-6 py-4 font-medium">
                     Repayment
+                  </th>
+
+                  <th className="px-6 py-4 font-medium">
+                    Deduction Rule
                   </th>
 
                   <th className="px-6 py-4 font-medium">
@@ -243,8 +259,27 @@ export function LoanTypesPage() {
                       </p>
                     </td>
 
+                    <td className="px-6 py-4 text-xs text-[var(--color-text-secondary)]">
+                      <div>
+                        {LOAN_CATEGORY_LABELS[item.loanCategory ?? "in_house"]}
+                      </div>
+                      {item.defaultLenderName && (
+                        <div className="mt-0.5 text-[11px] text-[var(--color-text-muted)]">
+                          {item.defaultLenderName}
+                        </div>
+                      )}
+                    </td>
+
                     <td className="px-6 py-4 text-sm text-[var(--color-text-secondary)]">
                       {item.repaymentMethod}
+                    </td>
+
+                    <td className="px-6 py-4 text-xs text-[var(--color-text-secondary)]">
+                      {item.defaultDeductionMode === "percent_basic"
+                        ? `${item.defaultDeductionPercent ?? 0}% of Basic`
+                        : item.defaultDeductionMode === "percent_gross"
+                          ? `${item.defaultDeductionPercent ?? 0}% of Gross`
+                          : "Fixed Installment"}
                     </td>
 
                     <td className="px-6 py-4 text-sm text-[var(--color-text-secondary)]">
@@ -429,6 +464,14 @@ function LoanTypeModal({
       code: form.code.trim(),
       name: form.name.trim(),
       description: form.description.trim(),
+      loanCategory: form.loanCategory ?? "in_house",
+      defaultLenderName: (form.defaultLenderName ?? "").trim(),
+      defaultDeductionMode: form.defaultDeductionMode ?? "fixed_amount",
+      defaultDeductionPercent:
+        form.defaultDeductionPercent === undefined ||
+        form.defaultDeductionPercent === null
+          ? 0
+          : Number(form.defaultDeductionPercent),
       repaymentMethod:
         form.repaymentMethod,
       maxAmount:
@@ -503,22 +546,96 @@ function LoanTypeModal({
         textarea
       />
 
-      <SelectField
-        label="Repayment Method"
-        value={form.repaymentMethod}
-        options={[
-          "Payroll Deduction",
-          "Manual",
-          "Both",
-        ]}
-        onChange={(value) =>
-          setForm((current) => ({
-            ...current,
-            repaymentMethod:
-              value as LoanRepaymentMethod,
-          }))
-        }
-      />
+      <div className="grid gap-5 sm:grid-cols-2">
+        <label className="block">
+          <span className="mb-2 block text-sm font-medium text-[var(--color-text)]">
+            Loan Category
+          </span>
+          <select
+            value={form.loanCategory ?? "in_house"}
+            onChange={(event) =>
+              setForm((current) => ({
+                ...current,
+                loanCategory: event.target.value as LoanCategory,
+              }))
+            }
+            className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-3 py-2.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
+          >
+            {(Object.keys(LOAN_CATEGORY_LABELS) as LoanCategory[]).map((cat) => (
+              <option key={cat} value={cat}>
+                {LOAN_CATEGORY_LABELS[cat]}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <Field
+          label="Default Lender / Institution"
+          value={form.defaultLenderName ?? ""}
+          onChange={(value) =>
+            setForm((current) => ({
+              ...current,
+              defaultLenderName: value,
+            }))
+          }
+          placeholder="e.g. Company / HESLB / CRDB Bank"
+        />
+      </div>
+
+      <div className="grid gap-5 sm:grid-cols-3">
+        <SelectField
+          label="Repayment Method"
+          value={form.repaymentMethod}
+          options={[
+            "Payroll Deduction",
+            "Manual",
+            "Both",
+          ]}
+          onChange={(value) =>
+            setForm((current) => ({
+              ...current,
+              repaymentMethod:
+                value as LoanRepaymentMethod,
+            }))
+          }
+        />
+
+        <label className="block">
+          <span className="mb-2 block text-sm font-medium text-[var(--color-text)]">
+            Payroll Deduction Mode
+          </span>
+          <select
+            value={form.defaultDeductionMode ?? "fixed_amount"}
+            onChange={(event) =>
+              setForm((current) => ({
+                ...current,
+                defaultDeductionMode: event.target.value as LoanDeductionMode,
+              }))
+            }
+            className="w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-3 py-2.5 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
+          >
+            {(
+              Object.keys(LOAN_DEDUCTION_MODE_LABELS) as LoanDeductionMode[]
+            ).map((mode) => (
+              <option key={mode} value={mode}>
+                {LOAN_DEDUCTION_MODE_LABELS[mode]}
+              </option>
+            ))}
+          </select>
+        </label>
+
+        <NumberField
+          label="Default % Rate"
+          value={form.defaultDeductionPercent ?? 0}
+          suffix="%"
+          onChange={(value) =>
+            setForm((current) => ({
+              ...current,
+              defaultDeductionPercent: value === "" ? 0 : Number(value),
+            }))
+          }
+        />
+      </div>
 
       <div className="grid gap-5 sm:grid-cols-3">
         <NumberField

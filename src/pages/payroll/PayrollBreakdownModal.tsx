@@ -312,6 +312,13 @@ export function PayrollBreakdownModal({
                 {formatMoney(item.pensionablePay, currency)} · Chargeable Income:{" "}
                 {formatMoney(breakdown.tax.chargeableIncome, currency)}
               </p>
+              {breakdown.netPayProtection?.applied && (
+                <p className="mt-1 text-[11px] font-medium text-[var(--color-warning)]">
+                  Take-Home Protection active:{" "}
+                  {formatMoney(breakdown.netPayProtection.deferredAmount, currency)} of
+                  scheduled loan/advance deduction deferred to future periods.
+                </p>
+              )}
             </div>
             <p
               className={`text-2xl font-bold tabular-nums ${

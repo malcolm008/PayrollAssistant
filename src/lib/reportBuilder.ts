@@ -24,7 +24,11 @@ import {
 } from "../services/payrollVariables";
 import { fetchTimeSettings } from "../services/timeSettings";
 import type { Employee } from "../types/employees";
-import type { CalculatedPayrollEmployee, PayrollRunRecord } from "../types/payrollCalculation";
+import {
+  DEFAULT_STATUTORY_SETTINGS,
+  type CalculatedPayrollEmployee,
+  type PayrollRunRecord,
+} from "../types/payrollCalculation";
 import type { PayrollPeriod } from "../types/payrollPeriod";
 import type {
   ReportColumn,
@@ -289,9 +293,6 @@ async function resolvePeriodPayrollItems(params: {
   ]);
 
   const resolvedTax = resolveTaxBandsForPeriod(allBands, period.id);
-  const { DEFAULT_STATUTORY_SETTINGS } = await import(
-    "../types/payrollCalculation"
-  );
 
   const calc = calculatePeriodPayroll({
     period,

@@ -258,10 +258,6 @@ export default function LoansPage() {
           <h1 className="text-2xl font-semibold text-[var(--color-text)]">
             Employee Loans &amp; Recoveries
           </h1>
-          <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-            Manage in-house staff loans, Tanzania government deductions (e.g.
-            HESLB), and third-party bank check-off facilities.
-          </p>
         </div>
 
         {canManage && (
