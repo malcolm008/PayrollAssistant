@@ -72,6 +72,14 @@ create policy "notification_reads_insert_own"
   to authenticated
   with check (user_id = auth.uid());
 
+drop policy if exists "notification_reads_update_own" on public.notification_reads;
+create policy "notification_reads_update_own"
+  on public.notification_reads
+  for update
+  to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid());
+
 drop policy if exists "notification_reads_delete_own" on public.notification_reads;
 create policy "notification_reads_delete_own"
   on public.notification_reads
@@ -168,6 +176,9 @@ grant all on public.company_report_settings to service_role;
 -- Notifications
 grant select, insert on public.system_notifications to authenticated;
 grant all on public.system_notifications to service_role;
+
+grant select, insert, update, delete on public.notification_reads to authenticated;
+grant all on public.notification_reads to service_role;
 
 -- Per-user read receipts
 grant select, insert, delete on public.notification_reads to authenticated;

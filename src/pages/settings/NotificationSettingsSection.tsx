@@ -88,7 +88,7 @@ const CATEGORY_TOGGLES: CategoryToggleMeta[] = [
 export default function NotificationSettingsSection() {
   const { user, company } = useAuth();
   const userId = user?.id ?? "";
-  const companyId = company?.id ?? user?.companyId ?? "";
+  const companyId = user?.companyId ?? company?.id ?? "";
 
   const [permission, setPermission] = useState<BrowserPermissionState>(() =>
     getBrowserNotificationPermission(),
@@ -114,17 +114,22 @@ export default function NotificationSettingsSection() {
     setPrefs(next);
     setSaving(true);
     try {
-      const { syncedToServer } = await saveNotificationPreferences(
+      const { syncedToServer, errorMessage } = await saveNotificationPreferences(
         userId,
         companyId,
         next,
       );
-      setStatusMessage(
-        msg ??
-          (syncedToServer
-            ? "Preferences saved to your account and this browser."
-            : "Preferences saved on this browser."),
-      );
+      if (syncedToServer) {
+        setStatusMessage(
+          msg ?? "Preferences saved to your account and this browser.",
+        );
+      } else {
+        setStatusMessage(
+          msg
+            ? `${msg} (Saved locally; server sync pending: ${errorMessage ?? "apply migration 025"})`
+            : `Saved on this browser (server sync failed: ${errorMessage ?? "apply migration 025"}).`,
+        );
+      }
     } finally {
       setSaving(false);
     }

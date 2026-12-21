@@ -77,6 +77,8 @@ create table if not exists public.support_tickets (
   status text not null default 'open' check (
     status in ('open', 'in_progress', 'resolved', 'closed')
   ),
+  email_sent_at timestamptz null,
+  email_error text null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -113,3 +115,9 @@ create policy "support_tickets_update_own_or_admin"
     company_id = public.current_user_company_id()
     and (user_id = auth.uid() or public.is_admin())
   );
+
+grant select, insert, update, delete on public.user_notification_preferences to authenticated;
+grant all on public.user_notification_preferences to service_role;
+
+grant select, insert, update, delete on public.support_tickets to authenticated;
+grant all on public.support_tickets to service_role;

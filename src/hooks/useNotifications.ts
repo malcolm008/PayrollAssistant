@@ -75,6 +75,8 @@ export function useNotifications(onNavigate?: (path: string) => void) {
     DEFAULT_NOTIFICATION_PREFERENCES,
   );
   const notifiedIdsRef = useRef<Set<string>>(new Set());
+  const loadSeqRef = useRef(0);
+  const optimisticReadIdsRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     userRef.current = user;
@@ -110,11 +112,19 @@ export function useNotifications(onNavigate?: (path: string) => void) {
 
   const load = useCallback(async () => {
     if (!companyId || !userId) return;
+    const seq = ++loadSeqRef.current;
     const [activity, pending] = await Promise.all([
       fetchSystemNotifications(companyId, userId, 40),
       fetchPendingReviewItems(companyId, userRef.current),
     ]);
-    setNotifications(activity);
+    if (seq !== loadSeqRef.current) return;
+    setNotifications(
+      activity.map((item) =>
+        optimisticReadIdsRef.current.has(item.id)
+          ? { ...item, read: true }
+          : item,
+      ),
+    );
     setPendingReviews(pending);
   }, [companyId, userId]);
 
@@ -209,6 +219,8 @@ export function useNotifications(onNavigate?: (path: string) => void) {
   const markRead = useCallback(
     async (notificationId: string) => {
       if (!userId) return;
+      optimisticReadIdsRef.current.add(notificationId);
+      loadSeqRef.current += 1;
       setNotifications((prev) =>
         prev.map((item) =>
           item.id === notificationId ? { ...item, read: true } : item,
@@ -224,6 +236,10 @@ export function useNotifications(onNavigate?: (path: string) => void) {
     const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
     if (unreadIds.length === 0) return;
 
+    for (const id of unreadIds) {
+      optimisticReadIdsRef.current.add(id);
+    }
+    loadSeqRef.current += 1;
     setNotifications((prev) => prev.map((item) => ({ ...item, read: true })));
     await markAllNotificationsRead(unreadIds, userId);
   }, [notifications, userId]);

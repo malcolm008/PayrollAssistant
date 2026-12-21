@@ -15,6 +15,7 @@ import { SUPPORT_CONTACT } from "../../lib/supportConfig";
 import {
   createSupportTicket,
   fetchSupportTickets,
+  notifySupportDesk,
   updateSupportTicketStatus,
 } from "../../services/support";
 import type {
@@ -59,6 +60,8 @@ export default function SupportSection() {
   const [tickets, setTickets] = useState<SupportTicket[]>([]);
   const [copiedEmail, setCopiedEmail] = useState(false);
 
+  const [deliveryNote, setDeliveryNote] = useState("");
+
   useEffect(() => {
     if (!companyId) return;
     let active = true;
@@ -84,10 +87,11 @@ export default function SupportSection() {
     e.preventDefault();
     if (!companyId || submitting) return;
     setError("");
+    setDeliveryNote("");
     setSubmitting(true);
 
     try {
-      const { ticket } = await createSupportTicket({
+      const { ticket, savedRemotely } = await createSupportTicket({
         companyId,
         userId: user?.id,
         submittedByName: user?.name || user?.email || "Client User",
@@ -101,14 +105,27 @@ export default function SupportSection() {
       });
 
       setSubmittedTicket(ticket);
-      setTickets((prev) => [ticket, ...prev]);
       setSubject("");
       setDescription("");
+
+      if (savedRemotely) {
+        setDeliveryNote("Sending to the support desk...");
+        const delivery = await notifySupportDesk(ticket, savedRemotely);
+        setDeliveryNote(
+          delivery.sent
+            ? "Your request was emailed to the support desk."
+            : `Your request was saved, but the email did not go through (${delivery.error ?? "unknown error"}). Use Email Directly below.`,
+        );
+        setTickets(await fetchSupportTickets(companyId));
+      } else {
+        setDeliveryNote(
+          "Saved on this device only. Use Email Directly below to reach the support desk.",
+        );
+        setTickets((prev) => [ticket, ...prev]);
+      }
     } catch (err) {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Could not submit your support request.",
+        err instanceof Error ? err.message : "Could not submit your support request.",
       );
     } finally {
       setSubmitting(false);
@@ -168,19 +185,19 @@ export default function SupportSection() {
                 <CheckCircle2 size={15} />
                 Request Logged — Reference {submittedTicket.ticketCode}
               </div>
-              <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">
-                Our support desk has received your ticket. Need to send
-                screenshots as well?
-              </p>
-              <a
-                href={buildMailtoHref(submittedTicket)}
-                className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--color-brand)] hover:underline"
-              >
-                <Mail size={12} />
-                Send follow-up email with attachments
-              </a>
-            </div>
-          )}
+            <p className="mt-1 text-[11px] text-[var(--color-text-secondary)]">
+              {deliveryNote ||
+                "Your ticket has been saved. Need to send screenshots as well?"}
+            </p>
+            <a
+              href={buildMailtoHref(submittedTicket)}
+              className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--color-brand)] hover:underline"
+            >
+              <Mail size={12} />
+              Send follow-up email with attachments
+            </a>
+          </div>
+        )}
 
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block">
@@ -379,6 +396,11 @@ export default function SupportSection() {
                       <span>
                         {new Date(t.createdAt).toLocaleDateString()} • Priority:{" "}
                         {t.priority}
+                        {t.emailSentAt
+                          ? " • Emailed"
+                          : t.emailError
+                            ? " • Email failed"
+                            : ""}
                       </span>
                       {t.status !== "closed" && (
                         <button

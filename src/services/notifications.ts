@@ -39,6 +39,36 @@ interface SystemNotificationRow {
   created_at: string;
 }
 
+function localReadsKey(userId: string): string {
+  return `payroll-notif-reads:${userId}`;
+}
+
+function readLocalReadIds(userId: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(localReadsKey(userId));
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.map(String)) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+
+function addLocalReadIds(userId: string, ids: string[]): void {
+  if (!userId || ids.length === 0) return;
+  try {
+    const merged = readLocalReadIds(userId);
+    for (const id of ids) {
+      if (id) merged.add(id);
+    }
+    // Keep the most recent 300 IDs so storage stays bounded
+    const trimmed = Array.from(merged).slice(-300);
+    localStorage.setItem(localReadsKey(userId), JSON.stringify(trimmed));
+  } catch {
+    // Ignore storage quota restrictions
+  }
+}
+
 export async function fetchSystemNotifications(
   companyId: string,
   userId: string,
@@ -67,11 +97,14 @@ export async function fetchSystemNotifications(
     return [];
   }
 
-  const readIds = new Set(
-    ((readRes.data ?? []) as { notification_id: string }[]).map(
-      (r) => r.notification_id,
-    ),
-  );
+  if (readRes.error) {
+    console.warn("Notification reads query failed:", readRes.error.message);
+  }
+
+  const readIds = readLocalReadIds(userId);
+  for (const r of (readRes.data ?? []) as { notification_id: string }[]) {
+    readIds.add(r.notification_id);
+  }
 
   return ((notifRes.data ?? []) as unknown as SystemNotificationRow[]).map(
     (row) => ({
@@ -96,16 +129,19 @@ export async function markNotificationRead(
   userId: string,
 ): Promise<void> {
   if (!notificationId || !userId) return;
+  addLocalReadIds(userId, [notificationId]);
+
   const { error } = await supabase
     .from("notification_reads")
     .upsert(
       { notification_id: notificationId, user_id: userId },
-      { onConflict: "notification_id,user_id" },
+      { onConflict: "notification_id,user_id", ignoreDuplicates: true },
     );
 
-  if (!error) {
-    emitNotificationsUpdated();
+  if (error) {
+    console.warn("Unable to persist notification read:", error.message);
   }
+  emitNotificationsUpdated();
 }
 
 export async function markAllNotificationsRead(
@@ -113,6 +149,7 @@ export async function markAllNotificationsRead(
   userId: string,
 ): Promise<void> {
   if (!userId || notificationIds.length === 0) return;
+  addLocalReadIds(userId, notificationIds);
 
   const rows = notificationIds.map((id) => ({
     notification_id: id,
@@ -121,11 +158,12 @@ export async function markAllNotificationsRead(
 
   const { error } = await supabase
     .from("notification_reads")
-    .upsert(rows, { onConflict: "notification_id,user_id" });
+    .upsert(rows, { onConflict: "notification_id,user_id", ignoreDuplicates: true });
 
-  if (!error) {
-    emitNotificationsUpdated();
+  if (error) {
+    console.warn("Unable to persist mark-all-read:", error.message);
   }
+  emitNotificationsUpdated();
 }
 
 export async function fetchPendingReviewItems(

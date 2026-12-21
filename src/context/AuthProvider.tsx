@@ -24,7 +24,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       try {
         const {
           data: { session },
+          error: sessionError,
         } = await supabase.auth.getSession();
+
+        if (sessionError) {
+          await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+          if (active) setUser(null);
+          return;
+        }
 
         if (!session?.user) return;
 

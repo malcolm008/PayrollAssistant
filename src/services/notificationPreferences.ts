@@ -6,6 +6,8 @@ import {
 
 export const NOTIF_PREFS_UPDATED_EVENT = "payroll:notif-prefs-updated";
 
+const inFlightFetchByUser = new Map<string, Promise<NotificationPreferences>>();
+
 function storageKey(userId: string): string {
   return `payroll-notif-prefs:${userId || "anon"}`;
 }
@@ -78,47 +80,68 @@ export async function fetchNotificationPreferences(
   const cached = readCachedNotificationPreferences(userId);
   if (!userId) return cached;
 
-  const { data, error } = await supabase
-    .from("user_notification_preferences")
-    .select(COLS)
-    .eq("user_id", userId)
-    .maybeSingle();
+  const existing = inFlightFetchByUser.get(userId);
+  if (existing) return existing;
 
-  if (error || !data) {
-    return cached;
-  }
+  const promise = (async () => {
+    try {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.user) return cached;
 
-  const row = data as unknown as NotificationPrefsRow;
-  const clean: NotificationPreferences = {
-    browserNotificationsEnabled: row.browser_notifications_enabled,
-    inAppToastEnabled: row.in_app_toast_enabled,
-    soundEnabled: row.sound_enabled,
-    onlyWhenTabHidden: row.only_when_tab_hidden,
-    notifyPayroll: row.notify_payroll,
-    notifyLeave: row.notify_leave,
-    notifyAdvances: row.notify_advances,
-    notifyIncrements: row.notify_increments,
-    notifyEmployees: row.notify_employees,
-    notifyAttendance: row.notify_attendance,
-    notifyReports: row.notify_reports,
-    notifySupport: row.notify_support,
-    updatedAt: row.updated_at ?? undefined,
-  };
+      const { data, error } = await supabase
+        .from("user_notification_preferences")
+        .select(COLS)
+        .eq("user_id", userId)
+        .maybeSingle();
 
-  try {
-    localStorage.setItem(storageKey(userId), JSON.stringify(clean));
-  } catch {
-    // ignore
-  }
+      if (error || !data) {
+        return cached;
+      }
 
-  return clean;
+      const row = data as unknown as NotificationPrefsRow;
+      const clean: NotificationPreferences = {
+        browserNotificationsEnabled: row.browser_notifications_enabled,
+        inAppToastEnabled: row.in_app_toast_enabled,
+        soundEnabled: row.sound_enabled,
+        onlyWhenTabHidden: row.only_when_tab_hidden,
+        notifyPayroll: row.notify_payroll,
+        notifyLeave: row.notify_leave,
+        notifyAdvances: row.notify_advances,
+        notifyIncrements: row.notify_increments,
+        notifyEmployees: row.notify_employees,
+        notifyAttendance: row.notify_attendance,
+        notifyReports: row.notify_reports,
+        notifySupport: row.notify_support,
+        updatedAt: row.updated_at ?? undefined,
+      };
+
+      try {
+        localStorage.setItem(storageKey(userId), JSON.stringify(clean));
+      } catch {
+        // ignore
+      }
+
+      return clean;
+    } finally {
+      inFlightFetchByUser.delete(userId);
+    }
+  })();
+
+  inFlightFetchByUser.set(userId, promise);
+  return promise;
 }
 
 export async function saveNotificationPreferences(
   userId: string,
   companyId: string,
   prefs: NotificationPreferences,
-): Promise<{ saved: NotificationPreferences; syncedToServer: boolean }> {
+): Promise<{
+  saved: NotificationPreferences;
+  syncedToServer: boolean;
+  errorMessage?: string;
+}> {
   const withTimestamp: NotificationPreferences = {
     ...prefs,
     updatedAt: new Date().toISOString(),
@@ -126,7 +149,11 @@ export async function saveNotificationPreferences(
   writeCachedNotificationPreferences(userId, withTimestamp);
 
   if (!userId || !companyId) {
-    return { saved: withTimestamp, syncedToServer: false };
+    return {
+      saved: withTimestamp,
+      syncedToServer: false,
+      errorMessage: "Missing user or company session; saved locally only.",
+    };
   }
 
   const { error } = await supabase
@@ -155,5 +182,6 @@ export async function saveNotificationPreferences(
   return {
     saved: withTimestamp,
     syncedToServer: !error,
+    errorMessage: error?.message,
   };
 }

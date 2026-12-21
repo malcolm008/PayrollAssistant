@@ -1,3 +1,4 @@
+import { FunctionsHttpError } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 import { logSystemNotification } from "./notificationLogger";
 import type {
@@ -258,10 +259,27 @@ export async function notifySupportDesk(
     { body: { ticketId: ticket.id } },
   );
 
+  let serverError: string | undefined;
+  if (error) {
+    if (error instanceof FunctionsHttpError) {
+      try {
+        const body = (await error.context.json()) as {
+          error?: string;
+          message?: string;
+          msg?: string;
+        };
+        serverError = body?.error ?? body?.message ?? body?.msg;
+      } catch {
+        // Fallback to error.message
+      }
+    }
+    serverError = serverError || error.message;
+  }
+
   const sent = !error && Boolean(data?.sent);
   const failure = sent
     ? undefined
-    : (error?.message ?? data?.error ?? "Email could not be sent");
+    : (serverError ?? data?.error ?? "Email could not be sent");
 
   patchLocalTicket(ticket.companyId, ticket.id, sent
     ? { emailSentAt: new Date().toISOString(), emailError: undefined }
