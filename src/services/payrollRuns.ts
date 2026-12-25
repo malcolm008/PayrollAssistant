@@ -1,6 +1,7 @@
 import { supabase } from "../lib/supabase";
 import { recordAdvanceRepaymentRow } from "./advances";
 import { fetchLoans, recordLoanRepaymentRow } from "./loans";
+import { emitGlAccountsUpdated } from "./glJournal";
 import { logSystemNotification } from "./notificationLogger";
 import type { AdvanceRecord } from "../types/advance";
 import type { LoanRecord } from "../types/loan";
@@ -67,6 +68,8 @@ interface PayrollRunRow {
   approved_by_name: string | null;
   approved_at: string | null;
   paid_at: string | null;
+  journal_posted?: boolean;
+  journal_posted_at?: string | null;
 }
 
 interface PayrollRunItemRow {
@@ -156,6 +159,8 @@ const RUN_COLUMNS = [
   "approved_by_name",
   "approved_at",
   "paid_at",
+  "journal_posted",
+  "journal_posted_at",
 ].join(", ");
 
 const ITEM_COLUMNS = [
@@ -388,6 +393,8 @@ function mapRunRow(
     approvedByName:   row.approved_by_name ?? undefined,
     approvedAt:       row.approved_at ?? undefined,
     paidAt:           row.paid_at ?? undefined,
+    journalPosted:    Boolean(row.journal_posted),
+    journalPostedAt:  row.journal_posted_at ?? undefined,
     items,
   };
 }
@@ -702,13 +709,18 @@ export async function transitionPayrollRun(params: {
     }
   }
 
-  // Refresh reversed advance & loan ledgers in UI if a Paid run was Voided
-  if (params.nextStatus === "Voided" && params.run.status === "Paid") {
-    if (params.onPaidAdvanceRepaymentRecorded) {
-      await params.onPaidAdvanceRepaymentRecorded();
+  // Refresh reversed advance, loan & GL ledgers in UI if run was Voided
+  if (params.nextStatus === "Voided") {
+    if (params.run.journalPosted) {
+      emitGlAccountsUpdated();
     }
-    if (params.onPaidLoanRepaymentRecorded) {
-      await params.onPaidLoanRepaymentRecorded();
+    if (params.run.status === "Paid") {
+      if (params.onPaidAdvanceRepaymentRecorded) {
+        await params.onPaidAdvanceRepaymentRecorded();
+      }
+      if (params.onPaidLoanRepaymentRecorded) {
+        await params.onPaidLoanRepaymentRecorded();
+      }
     }
   }
 

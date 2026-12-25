@@ -27,18 +27,23 @@ import { useNavigate } from "react-router-dom";
 
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
+import { useAccountAllocations } from "../../hooks/useAccountAllocation";
 import { useAdvances } from "../../hooks/useAdvances";
 import { useAuth } from "../../hooks/useAuth";
 import { useCompany } from "../../hooks/useCompany";
 import { useCompanyBankAccounts } from "../../hooks/useCompanyBankAccount";
+import { useCostCenters } from "../../hooks/useCostCenters";
 import { useEmployees } from "../../hooks/useEmployees";
+import { useGLAccounts } from "../../hooks/useGLAccounts";
 import { usePaymentMethods } from "../../hooks/usePaymentMethod";
 import { usePaymentVaribles } from "../../hooks/usePaymentVariables";
 import { usePayrollPeriod } from "../../hooks/usePayrollPeriod";
 import { usePayrollVariableSets } from "../../hooks/usePayrollVariableSets";
 import { useTimeSettings } from "../../hooks/useTimeSettings";
+import { buildPayrollAccountingSnapshot } from "../../lib/glJournalBuilder";
 import { calculatePeriodPayroll, formatMoney } from "../../lib/payrollCalculator";
 import { canApproveTask, hasModuleAccess, isSystemAdmin } from "../../lib/permissions";
+import { postPayrollRunToGL } from "../../services/glJournal";
 import { fetchAdvances } from "../../services/advances";
 import { fetchIncomeTaxBands, resolveTaxBandsForPeriod } from "../../services/incomeTax";
 import { fetchSalaryIncrementBatches } from "../../services/increments";
@@ -77,7 +82,11 @@ import type { IncomeTaxBandRecord } from "../../types/taxBand";
 import { PayrollBreakdownModal } from "./PayrollBreakdownModal";
 import { StatutorySettingsModal } from "./StatutorySettingsModal";
 
-export type PayrollWorkspaceTab = "register" | "payslips" | "history";
+export type PayrollWorkspaceTab =
+  | "register"
+  | "payslips"
+  | "accounting"
+  | "history";
 
 interface PayrollPageProps {
   initialTab?: PayrollWorkspaceTab;
@@ -98,6 +107,10 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
   const canManagePayroll =
     isSystemAdmin(user) || hasModuleAccess(user, "payroll", 3);
   const canApprovePayroll = canApproveTask(user, "payroll");
+  const canPostGL =
+    isSystemAdmin(user) ||
+    user?.role === "accountant" ||
+    canApprovePayroll;
 
   const { company } = useCompany();
   const { employees } = useEmployees();
@@ -108,6 +121,9 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
   const { paymentMethods } = usePaymentMethods();
   const { accounts: bankAccounts } = useCompanyBankAccounts();
   const { advances: contextAdvances } = useAdvances();
+  const { costCenters } = useCostCenters();
+  const { accounts: glAccounts } = useGLAccounts();
+  const { allocations } = useAccountAllocations();
 
   const [selectedPeriodId, setSelectedPeriodId] = useState<string | null>(null);
   const effectivePeriodId =
@@ -405,6 +421,112 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
     () => filterList(payslipItems),
     [filterList, payslipItems],
   );
+
+  const accountingSnapshot = useMemo(
+    () =>
+      buildPayrollAccountingSnapshot({
+        items: payslipItems,
+        employees,
+        costCenters,
+        glAccounts,
+        allocations,
+        periodName: effectivePeriod?.name,
+      }),
+    [payslipItems, employees, costCenters, glAccounts, allocations, effectivePeriod?.name],
+  );
+
+  const [postingGlRunId, setPostingGlRunId] = useState<string | null>(null);
+
+  const handlePostRunToGl = async (run: PayrollRunRecord) => {
+    if (!companyId || postingGlRunId || !canPostGL) return;
+    const runAccounting = buildPayrollAccountingSnapshot({
+      items: run.items,
+      employees,
+      costCenters,
+      glAccounts,
+      allocations,
+      periodName: run.payrollPeriodName,
+    });
+    if (runAccounting.journalLines.length === 0) {
+      setActionError(
+        "No balanced GL journal lines could be built. Configure Cost Centers, GL Accounts, and Account Allocations first.",
+      );
+      return;
+    }
+
+    setPostingGlRunId(run.id);
+    setActionError("");
+    setActionNotice("");
+    try {
+      const { journalPostedAt } = await postPayrollRunToGL({
+        companyId,
+        runId: run.id,
+        periodName: run.payrollPeriodName,
+        runNumber: run.runNumber,
+        entries: runAccounting.journalLines,
+        actorId: user?.id,
+        actorName: user?.name,
+      });
+      setRuns((curr) =>
+        curr.map((r) =>
+          r.id === run.id
+            ? { ...r, journalPosted: true, journalPostedAt }
+            : r,
+        ),
+      );
+      setActionNotice(
+        `Posted GL Journal Voucher for ${run.payrollPeriodName} Run #${run.runNumber}. GL Account balances updated.`,
+      );
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Failed to post journal to GL.",
+      );
+    } finally {
+      setPostingGlRunId(null);
+    }
+  };
+
+  const handleExportJournalCsv = () => {
+    if (accountingSnapshot.journalLines.length === 0) return;
+    const headers = [
+      "Period",
+      "Cost Center Code",
+      "Cost Center Name",
+      "Allocation Code",
+      "Category",
+      "Entry Side",
+      "GL Account Number",
+      "GL Account Description",
+      "Debit",
+      "Credit",
+      "Narration",
+    ];
+    const rows = accountingSnapshot.journalLines.map((line) => [
+      effectivePeriod?.name ?? "",
+      line.costCenterCode,
+      line.costCenterName,
+      line.allocationCode,
+      line.allocationType,
+      line.entrySide.toUpperCase(),
+      line.accountNumber,
+      line.accountDescription,
+      line.entrySide === "debit" ? line.amount.toFixed(2) : "0.00",
+      line.entrySide === "credit" ? line.amount.toFixed(2) : "0.00",
+      line.narration,
+    ]);
+    const csv = [
+      headers.map(escapeCsv).join(","),
+      ...rows.map((r) => r.map(escapeCsv).join(",")),
+    ].join("\r\n");
+
+    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8;" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `gl-journal-${(effectivePeriod?.periodCode || "payroll").toLowerCase()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   const handleSaveStatutory = async (next: CompanyStatutorySettings) => {
     if (!companyId) throw new Error("No active company selected.");
@@ -824,6 +946,12 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
             onClick={() => setWorkspace("payslips")}
           />
           <WorkspaceTab
+            active={workspace === "accounting"}
+            icon={<Settings2 size={15} />}
+            label={`Cost Centers & GL (${accountingSnapshot.costCenterBreakdown.length})`}
+            onClick={() => setWorkspace("accounting")}
+          />
+          <WorkspaceTab
             active={workspace === "history"}
             icon={<History size={15} />}
             label={`Processed Runs (${runs.length})`}
@@ -1163,6 +1291,268 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
                 </div>
               )}
             </div>
+          ) : workspace === "accounting" ? (
+            <div className="space-y-6">
+              {/* Accounting Status Header */}
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-4 py-3 text-xs">
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-[var(--color-text)]">
+                    Cost Center Distribution &amp; Double-Entry GL Journal Voucher
+                  </p>
+                  <p className="text-[11px] text-[var(--color-text-muted)]">
+                    {latestActiveRunForPeriod
+                      ? `Derived from ${latestActiveRunForPeriod.payrollPeriodName} Run #${latestActiveRunForPeriod.runNumber} (${latestActiveRunForPeriod.status})${
+                          latestActiveRunForPeriod.journalPosted
+                            ? " · Posted to GL Accounts"
+                            : " · Not yet posted to GL"
+                        }`
+                      : "Live preview from current payroll calculation (Process & Approve run to lock and post to GL)."}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    className="h-8 px-3 text-xs"
+                    disabled={accountingSnapshot.journalLines.length === 0}
+                    onClick={handleExportJournalCsv}
+                  >
+                    <Download size={13} />
+                    Export Journal CSV
+                  </Button>
+
+                  {canPostGL &&
+                    latestActiveRunForPeriod &&
+                    (latestActiveRunForPeriod.status === "Approved" ||
+                      latestActiveRunForPeriod.status === "Paid") &&
+                    !latestActiveRunForPeriod.journalPosted && (
+                      <Button
+                        type="button"
+                        className="h-8 px-3 text-xs"
+                        disabled={
+                          Boolean(postingGlRunId) ||
+                          !accountingSnapshot.isBalanced
+                        }
+                        onClick={() =>
+                          void handlePostRunToGl(latestActiveRunForPeriod)
+                        }
+                      >
+                        {postingGlRunId === latestActiveRunForPeriod.id && (
+                          <Loader2 size={13} className="animate-spin" />
+                        )}
+                        Post Journal to GL
+                      </Button>
+                    )}
+
+                  {latestActiveRunForPeriod?.journalPosted && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--color-success)]/15 px-2.5 py-1 text-[11px] font-semibold text-[var(--color-success)]">
+                      <CheckCircle2 size={12} />
+                      GL Posted
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {/* Warnings for Missing Mappings */}
+              {(accountingSnapshot.unassignedEmployeeCount > 0 ||
+                accountingSnapshot.unmappedIssues.length > 0) && (
+                <div className="rounded-xl border border-[var(--color-warning)]/40 bg-[var(--color-warning)]/10 p-4 text-xs">
+                  <div className="flex items-center gap-2 font-semibold text-[var(--color-warning)]">
+                    <AlertTriangle size={15} />
+                    Accounting Mapping Notice
+                  </div>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[var(--color-text-secondary)]">
+                    {accountingSnapshot.unassignedEmployeeCount > 0 && (
+                      <li>
+                        {accountingSnapshot.unassignedEmployeeCount} employee(s) do
+                        not match a configured active Cost Center code (check
+                        Employee Profile → Cost Code).
+                      </li>
+                    )}
+                    {accountingSnapshot.unmappedIssues.slice(0, 6).map((issue, i) => (
+                      <li key={i}>
+                        <strong>{issue.costCode}</strong> ({issue.allocationType}
+                        {" · "}
+                        {formatMoney(issue.amount)}): {issue.reason}.
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {/* Cost Center Breakdown Table */}
+              <div>
+                <h3 className="mb-2.5 text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                  Payroll Cost by Cost Center
+                </h3>
+                <div className="overflow-x-auto rounded-xl border border-[var(--color-border)]">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-raised)] text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        <th className="px-4 py-3">Cost Center</th>
+                        <th className="px-4 py-3 text-right">Staff</th>
+                        <th className="px-4 py-3 text-right">Gross Pay</th>
+                        <th className="px-4 py-3 text-right">PAYE &amp; Stat.</th>
+                        <th className="px-4 py-3 text-right">Loans &amp; Adv.</th>
+                        <th className="px-4 py-3 text-right">Net Pay</th>
+                        <th className="px-4 py-3 text-right">Employer Stat.</th>
+                        <th className="px-4 py-3 text-right">Total Cost (CTC)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--color-border)]">
+                      {accountingSnapshot.costCenterBreakdown.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={8}
+                            className="px-4 py-8 text-center text-[var(--color-text-muted)]"
+                          >
+                            No payroll items for cost center breakdown yet.
+                          </td>
+                        </tr>
+                      ) : (
+                        accountingSnapshot.costCenterBreakdown.map((row) => (
+                          <tr
+                            key={`${row.costCode}-${row.costCenterId ?? "none"}`}
+                            className="hover:bg-[var(--color-surface-hover)]/50"
+                          >
+                            <td className="px-4 py-3">
+                              <span className="font-mono font-semibold text-[var(--color-brand)]">
+                                {row.costCode}
+                              </span>
+                              <p className="text-[11px] text-[var(--color-text-secondary)]">
+                                {row.costCenterName}
+                              </p>
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums">
+                              {row.employeeCount}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums">
+                              {formatMoney(row.grossPay)}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums">
+                              {formatMoney(row.paye + row.pensionAndPfEmp)}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums">
+                              {formatMoney(row.loansAndAdvances)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-semibold tabular-nums text-[var(--color-success)]">
+                              {formatMoney(row.netPay)}
+                            </td>
+                            <td className="px-4 py-3 text-right tabular-nums text-[var(--color-text-secondary)]">
+                              {formatMoney(row.employerStatutory)}
+                            </td>
+                            <td className="px-4 py-3 text-right font-semibold tabular-nums text-[var(--color-text)]">
+                              {formatMoney(row.totalCostToCompany)}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              {/* Balanced GL Journal Lines */}
+              <div>
+                <div className="mb-2.5 flex items-center justify-between">
+                  <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                    Double-Entry GL Journal Lines
+                  </h3>
+                  {accountingSnapshot.journalLines.length > 0 && (
+                    <span
+                      className={`text-xs font-semibold ${
+                        accountingSnapshot.isBalanced
+                          ? "text-[var(--color-success)]"
+                          : "text-[var(--color-danger)]"
+                      }`}
+                    >
+                      Dr {formatMoney(accountingSnapshot.totalDebit)} = Cr{" "}
+                      {formatMoney(accountingSnapshot.totalCredit)}
+                    </span>
+                  )}
+                </div>
+
+                <div className="overflow-x-auto rounded-xl border border-[var(--color-border)]">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-raised)] text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
+                        <th className="px-4 py-3">GL Account</th>
+                        <th className="px-4 py-3">Cost Center</th>
+                        <th className="px-4 py-3">Category</th>
+                        <th className="px-4 py-3">Narration</th>
+                        <th className="px-4 py-3 text-right">Debit</th>
+                        <th className="px-4 py-3 text-right">Credit</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[var(--color-border)]">
+                      {accountingSnapshot.journalLines.length === 0 ? (
+                        <tr>
+                          <td
+                            colSpan={6}
+                            className="px-4 py-10 text-center text-[var(--color-text-muted)]"
+                          >
+                            Configure Cost Centers, GL Accounts, and Account
+                            Allocations on the Dashboard to generate balanced
+                            General Ledger journal entries automatically.
+                          </td>
+                        </tr>
+                      ) : (
+                        accountingSnapshot.journalLines.map((line, idx) => (
+                          <tr
+                            key={`${line.glAccountId}-${line.costCenterId}-${line.entrySide}-${idx}`}
+                            className="hover:bg-[var(--color-surface-hover)]/50"
+                          >
+                            <td className="px-4 py-2.5">
+                              <span className="font-mono font-semibold text-[var(--color-text)]">
+                                {line.accountNumber}
+                              </span>
+                              <p className="text-[11px] text-[var(--color-text-muted)]">
+                                {line.accountDescription}
+                              </p>
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-[var(--color-text-secondary)]">
+                              {line.costCenterCode}
+                            </td>
+                            <td className="px-4 py-2.5 capitalize text-[var(--color-text-secondary)]">
+                              {line.allocationType}
+                            </td>
+                            <td className="px-4 py-2.5 text-[var(--color-text-secondary)]">
+                              {line.narration}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--color-text)]">
+                              {line.entrySide === "debit"
+                                ? formatMoney(line.amount)
+                                : "—"}
+                            </td>
+                            <td className="px-4 py-2.5 text-right font-mono tabular-nums text-[var(--color-text)]">
+                              {line.entrySide === "credit"
+                                ? formatMoney(line.amount)
+                                : "—"}
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                    {accountingSnapshot.journalLines.length > 0 && (
+                      <tfoot>
+                        <tr className="border-t-2 border-[var(--color-border-strong)] bg-[var(--color-surface-raised)] font-semibold">
+                          <td colSpan={4} className="px-4 py-3 text-xs">
+                            Journal Totals
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[var(--color-text)]">
+                            {formatMoney(accountingSnapshot.totalDebit)}
+                          </td>
+                          <td className="px-4 py-3 text-right font-mono tabular-nums text-[var(--color-text)]">
+                            {formatMoney(accountingSnapshot.totalCredit)}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+              </div>
+            </div>
           ) : runs.length === 0 ? (
             <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-4 py-12 text-center text-xs text-[var(--color-text-muted)]">
               No processed payroll runs saved yet. Process payroll from the Payroll Register tab.
@@ -1185,6 +1575,11 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
                         <span className="rounded-full bg-[var(--color-surface-raised)] px-2 py-0.5 text-[10px] text-[var(--color-text-muted)]">
                           Tax: {run.taxSource}
                         </span>
+                        {run.journalPosted && (
+                          <span className="rounded-full bg-[var(--color-success)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-success)]">
+                            GL Posted
+                          </span>
+                        )}
                       </div>
 
                       <p className="text-xs text-[var(--color-text-secondary)]">
@@ -1232,6 +1627,22 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
                           >
                             <Check size={13} />
                             Mark Paid
+                          </Button>
+                        )}
+
+                      {canPostGL &&
+                        (run.status === "Approved" || run.status === "Paid") &&
+                        !run.journalPosted && (
+                          <Button
+                            variant="secondary"
+                            className="h-8 px-3 text-xs"
+                            disabled={Boolean(postingGlRunId)}
+                            onClick={() => void handlePostRunToGl(run)}
+                          >
+                            {postingGlRunId === run.id && (
+                              <Loader2 size={13} className="animate-spin" />
+                            )}
+                            Post to GL
                           </Button>
                         )}
 

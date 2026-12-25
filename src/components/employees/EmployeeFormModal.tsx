@@ -14,6 +14,7 @@ import {
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { useCompany } from "../../hooks/useCompany";
+import { useCostCenters } from "../../hooks/useCostCenters";
 import type { Employee, Gender } from "../../types/employees";
 
 interface EmployeeFormModalProps {
@@ -128,6 +129,7 @@ export default function EmployeeFormModal({
 }: EmployeeFormModalProps) {
   const isEditing = Boolean(employee);
   const { departments, jobTitles, employmentTypes } = useCompany();
+  const { costCenters } = useCostCenters();
 
   const departmentOptions = useMemo(
     () =>
@@ -136,6 +138,21 @@ export default function EmployeeFormModal({
       ).sort((a, b) => a.localeCompare(b)),
     [departments],
   );
+
+  const { costCodeOptions, costCodeLabels } = useMemo(() => {
+    const active = costCenters
+      .filter((cc) => cc.active)
+      .sort((a, b) => a.code.localeCompare(b.code));
+    const labels: Record<string, string> = {};
+    const codes: string[] = [];
+    for (const cc of active) {
+      const code = cc.code.trim();
+      if (!code) continue;
+      codes.push(code);
+      labels[code] = `${code} — ${cc.name}`;
+    }
+    return { costCodeOptions: codes, costCodeLabels: labels };
+  }, [costCenters]);
 
   const jobTitleOptions = useMemo(
     () =>
@@ -406,11 +423,13 @@ export default function EmployeeFormModal({
                 </Field>
 
                 <Field label="Cost Code">
-                  <input
+                  <LookupComboInput
                     value={form.costCode}
-                    onChange={(e) => update("costCode", e.target.value)}
-                    placeholder=""
-                    className={inputClass}
+                    onChange={(val) => update("costCode", val)}
+                    options={costCodeOptions}
+                    optionLabels={costCodeLabels}
+                    placeholder="Select cost center or type..."
+                    emptyLabel="No cost centers configured yet — type manually."
                     disabled={saving}
                   />
                 </Field>
@@ -703,6 +722,7 @@ function LookupComboInput({
   value,
   onChange,
   options,
+  optionLabels,
   placeholder,
   emptyLabel,
   disabled,
@@ -710,6 +730,7 @@ function LookupComboInput({
   value: string;
   onChange: (value: string) => void;
   options: string[];
+  optionLabels?: Record<string, string>;
   placeholder: string;
   emptyLabel: string;
   disabled?: boolean;
@@ -734,8 +755,14 @@ function LookupComboInput({
   const filtered = useMemo(() => {
     const needle = value.trim().toLowerCase();
     if (showAllOnFocus || !needle) return options;
-    return options.filter((opt) => opt.toLowerCase().includes(needle));
-  }, [options, showAllOnFocus, value]);
+    return options.filter((opt) => {
+      const display = optionLabels?.[opt] ?? opt;
+      return (
+        opt.toLowerCase().includes(needle) ||
+        display.toLowerCase().includes(needle)
+      );
+    });
+  }, [optionLabels, options, showAllOnFocus, value]);
 
   const trimmed = value.trim();
   const hasExactMatch = options.some(
@@ -809,7 +836,7 @@ function LookupComboInput({
                       : "text-[var(--color-text)] hover:bg-[var(--color-surface-hover)]"
                   }`}
                 >
-                  <span className="truncate">{option}</span>
+                  <span className="truncate">{optionLabels?.[option] ?? option}</span>
                   {selected && <Check size={13} className="shrink-0" />}
                 </button>
               );

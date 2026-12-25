@@ -15,6 +15,7 @@ import {
   updateGLAccountRow,
   deleteGLAccountRow,
 } from "../services/financeSetup";
+import { GL_ACCOUNTS_UPDATED_EVENT } from "../services/glJournal";
 
 const byAccountNumber = (a: GLAccount, b: GLAccount) =>
   a.accountNumber.localeCompare(b.accountNumber);
@@ -57,8 +58,15 @@ export function GLAccountProvider({
     }
 
     load();
+
+    const handleRefresh = () => {
+      void load();
+    };
+    window.addEventListener(GL_ACCOUNTS_UPDATED_EVENT, handleRefresh);
+
     return () => {
       cancelled = true;
+      window.removeEventListener(GL_ACCOUNTS_UPDATED_EVENT, handleRefresh);
     };
   }, [companyId]);
 

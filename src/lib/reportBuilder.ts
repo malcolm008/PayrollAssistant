@@ -1,11 +1,15 @@
 import { calculatePeriodPayroll, formatMoney, round2 } from "./payrollCalculator";
+import { buildPayrollAccountingSnapshot } from "./glJournalBuilder";
 import { fetchAdvances } from "../services/advances";
 import {
   fetchAttendanceLogsForRange,
   fetchDeviceAttendanceSnapshot,
 } from "../services/attendance";
 import {
+  fetchAccountAllocations,
   fetchCompanyBankAccounts,
+  fetchCostCenters,
+  fetchGLAccounts,
   fetchPaymentMethods,
 } from "../services/financeSetup";
 import { fetchIncomeTaxBands, resolveTaxBandsForPeriod } from "../services/incomeTax";
@@ -158,6 +162,26 @@ export const REPORT_CATALOG: ReportDefinition[] = [
     requiresOfficialSignoff: true,
     standardSignatoryNotes:
       "Executive financial certification for board and finance leadership.",
+  },
+  {
+    id: "cost-center-report",
+    title: "Cost Center Payroll Allocation",
+    description:
+      "Gross pay, statutory deductions, loans, net salaries, and employer burden allocated by Cost Center.",
+    category: "management",
+    requiresOfficialSignoff: true,
+    standardSignatoryNotes:
+      "Verified by Finance / Cost Accounting prior to management reporting.",
+  },
+  {
+    id: "gl-journal-report",
+    title: "General Ledger Payroll Journal",
+    description:
+      "Balanced double-entry Debit and Credit journal lines generated from Cost Centers and Account Allocations.",
+    category: "management",
+    requiresOfficialSignoff: true,
+    standardSignatoryNotes:
+      "Signed off by Accountant and Chief Financial Officer before GL ledger posting.",
   },
 ];
 
@@ -363,7 +387,9 @@ export async function buildReportDocument(
     def.id === "payslip-report" ||
     def.id === "deduction-report" ||
     def.id === "department-report" ||
-    def.id === "payroll-cost"
+    def.id === "payroll-cost" ||
+    def.id === "cost-center-report" ||
+    def.id === "gl-journal-report"
   ) {
     const { items, dataSourceNote } = await resolvePeriodPayrollItems({
       companyId: params.companyId,
@@ -888,6 +914,165 @@ export async function buildReportDocument(
             currency,
           ),
           cost: formatMoney(totalCtc, currency),
+        },
+      };
+    }
+
+    if (def.id === "cost-center-report" || def.id === "gl-journal-report") {
+      const [costCenters, glAccounts, allocations] = await Promise.all([
+        fetchCostCenters(params.companyId).catch(() => []),
+        fetchGLAccounts(params.companyId).catch(() => []),
+        fetchAccountAllocations(params.companyId).catch(() => []),
+      ]);
+
+      const snapshot = buildPayrollAccountingSnapshot({
+        items,
+        employees: params.employees,
+        costCenters,
+        glAccounts,
+        allocations,
+        periodName: params.period?.name,
+      });
+
+      if (def.id === "cost-center-report") {
+        return {
+          id: def.id,
+          title: def.title,
+          category: def.category,
+          subtitle: `${periodLabel} • ${deptSuffix}`,
+          referenceCode,
+          periodLabel,
+          generatedAt: nowStr,
+          generatedBy: params.generatedBy,
+          dataSourceNote,
+          requiresOfficialSignoff: def.requiresOfficialSignoff,
+          standardSignatoryNotes: def.standardSignatoryNotes,
+          kpis: [
+            {
+              label: "Cost Centers",
+              value: String(snapshot.costCenterBreakdown.length),
+            },
+            { label: "Total Gross", value: formatMoney(totalGross, currency) },
+            { label: "Total Net Pay", value: formatMoney(totalNet, currency) },
+            {
+              label: "Total Employer Cost",
+              value: formatMoney(totalCtc, currency),
+            },
+          ],
+          columns: [
+            { key: "costCode", label: "Cost Code" },
+            { key: "costCenterName", label: "Cost Center" },
+            { key: "staff", label: "Staff", align: "right", isNumeric: true },
+            { key: "gross", label: "Gross Pay", align: "right", isNumeric: true },
+            { key: "statutory", label: "PAYE & Stat.", align: "right", isNumeric: true },
+            { key: "loansAdv", label: "Loans & Adv.", align: "right", isNumeric: true },
+            { key: "net", label: "Net Pay", align: "right", isNumeric: true },
+            { key: "erStat", label: "Employer Stat.", align: "right", isNumeric: true },
+            { key: "ctc", label: "Total Cost (CTC)", align: "right", isNumeric: true },
+          ],
+          rows: snapshot.costCenterBreakdown.map((r) => ({
+            costCode: r.costCode,
+            costCenterName: r.costCenterName,
+            staff: String(r.employeeCount),
+            gross: formatMoney(r.grossPay, currency),
+            statutory: formatMoney(r.paye + r.pensionAndPfEmp, currency),
+            loansAdv: formatMoney(r.loansAndAdvances, currency),
+            net: formatMoney(r.netPay, currency),
+            erStat: formatMoney(r.employerStatutory, currency),
+            ctc: formatMoney(r.totalCostToCompany, currency),
+          })),
+          totalsRow: {
+            costCode: "TOTAL",
+            costCenterName: `${snapshot.costCenterBreakdown.length} Center(s)`,
+            staff: String(items.length),
+            gross: formatMoney(totalGross, currency),
+            statutory: formatMoney(totalPaye + totalPensionEmp + totalPfEmp, currency),
+            loansAdv: formatMoney(
+              round2(
+                snapshot.costCenterBreakdown.reduce(
+                  (s, r) => s + r.loansAndAdvances,
+                  0,
+                ),
+              ),
+              currency,
+            ),
+            net: formatMoney(totalNet, currency),
+            erStat: formatMoney(
+              totalPensionEr + totalPfEr + totalWcf + totalSdl,
+              currency,
+            ),
+            ctc: formatMoney(totalCtc, currency),
+          },
+        };
+      }
+
+      return {
+        id: def.id,
+        title: def.title,
+        category: def.category,
+        subtitle: `${periodLabel} • ${deptSuffix}`,
+        referenceCode,
+        periodLabel,
+        generatedAt: nowStr,
+        generatedBy: params.generatedBy,
+        dataSourceNote,
+        requiresOfficialSignoff: def.requiresOfficialSignoff,
+        standardSignatoryNotes: def.standardSignatoryNotes,
+        kpis: [
+          {
+            label: "Journal Lines",
+            value: String(snapshot.journalLines.length),
+          },
+          {
+            label: "Total Debits",
+            value: formatMoney(snapshot.totalDebit, currency),
+          },
+          {
+            label: "Total Credits",
+            value: formatMoney(snapshot.totalCredit, currency),
+          },
+          {
+            label: "Balance Status",
+            value:
+              snapshot.journalLines.length === 0
+                ? "Unconfigured"
+                : snapshot.isBalanced
+                  ? "Balanced"
+                  : "Out of Balance",
+          },
+        ],
+        columns: [
+          { key: "accountNumber", label: "GL Account" },
+          { key: "accountDesc", label: "Account Description" },
+          { key: "costCode", label: "Cost Center" },
+          { key: "category", label: "Category" },
+          { key: "narration", label: "Narration" },
+          { key: "debit", label: "Debit", align: "right", isNumeric: true },
+          { key: "credit", label: "Credit", align: "right", isNumeric: true },
+        ],
+        rows: snapshot.journalLines.map((line) => ({
+          accountNumber: line.accountNumber,
+          accountDesc: line.accountDescription,
+          costCode: line.costCenterCode,
+          category: line.allocationType.toUpperCase(),
+          narration: line.narration,
+          debit:
+            line.entrySide === "debit"
+              ? formatMoney(line.amount, currency)
+              : "-",
+          credit:
+            line.entrySide === "credit"
+              ? formatMoney(line.amount, currency)
+              : "-",
+        })),
+        totalsRow: {
+          accountNumber: "TOTAL",
+          accountDesc: `${snapshot.journalLines.length} Entry Line(s)`,
+          costCode: "",
+          category: "",
+          narration: snapshot.isBalanced ? "Double-Entry Balanced" : "",
+          debit: formatMoney(snapshot.totalDebit, currency),
+          credit: formatMoney(snapshot.totalCredit, currency),
         },
       };
     }

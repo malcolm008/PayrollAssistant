@@ -16,7 +16,9 @@ export type ReportId =
   | "employee-register"
   | "active-employees"
   | "department-report"
-  | "payroll-cost";
+  | "payroll-cost"
+  | "cost-center-report"
+  | "gl-journal-report";
 
 export interface ReportDefinition {
   id: ReportId;

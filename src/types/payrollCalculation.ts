@@ -203,5 +203,7 @@ export interface PayrollRunRecord {
   approvedByName?: string;
   approvedAt?: string;
   paidAt?: string;
+  journalPosted?: boolean;
+  journalPostedAt?: string;
   items: CalculatedPayrollEmployee[];
 }
