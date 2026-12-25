@@ -64,9 +64,30 @@ export function dispatchBrowserNotification(options: {
   }
 
   try {
+    const iconUrl = "/icons/icon-192.png";
+    const tag = options.tag ?? "payroll-system-notification";
+
+    if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {
+      void navigator.serviceWorker.ready
+        .then((registration) =>
+          registration.showNotification(options.title, {
+            body: options.body,
+            icon: iconUrl,
+            badge: iconUrl,
+            tag,
+            data: { actionPath: options.actionPath ?? "/dashboard" },
+          }),
+        )
+        .catch(() => {
+          // Ignore SW notification failure
+        });
+      return true;
+    }
+
     const notification = new Notification(options.title, {
       body: options.body,
-      tag: options.tag ?? "payroll-system-notification",
+      icon: iconUrl,
+      tag,
       silent: false,
     });
 

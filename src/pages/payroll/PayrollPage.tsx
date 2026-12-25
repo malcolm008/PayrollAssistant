@@ -10,8 +10,6 @@ import {
   Download,
   Eye,
   FileText,
-  History,
-  ListChecks,
   Loader2,
   Play,
   RefreshCw,
@@ -935,25 +933,21 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
         <div className="flex flex-wrap border-b border-[var(--color-border)]">
           <WorkspaceTab
             active={workspace === "register"}
-            icon={<ListChecks size={15} />}
             label="Payroll Register"
             onClick={() => setWorkspace("register")}
           />
           <WorkspaceTab
             active={workspace === "payslips"}
-            icon={<FileText size={15} />}
             label={`Payslips (${payslipItems.length})`}
             onClick={() => setWorkspace("payslips")}
           />
           <WorkspaceTab
             active={workspace === "accounting"}
-            icon={<Settings2 size={15} />}
             label={`Cost Centers & GL (${accountingSnapshot.costCenterBreakdown.length})`}
             onClick={() => setWorkspace("accounting")}
           />
           <WorkspaceTab
             active={workspace === "history"}
-            icon={<History size={15} />}
             label={`Processed Runs (${runs.length})`}
             onClick={() => setWorkspace("history")}
           />
@@ -1795,12 +1789,10 @@ function SummaryCard({
 
 function WorkspaceTab({
   active,
-  icon,
   label,
   onClick,
 }: {
   active: boolean;
-  icon: ReactNode;
   label: string;
   onClick: () => void;
 }) {
@@ -1814,7 +1806,6 @@ function WorkspaceTab({
           : "border-transparent text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
       }`}
     >
-      {icon}
       {label}
     </button>
   );

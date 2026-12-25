@@ -1,11 +1,14 @@
 import type { ReactNode } from "react";
-import { ShieldCheck, HandCoins } from "lucide-react";
+import { Download, HandCoins, ShieldCheck } from "lucide-react";
+import { usePwa } from "../hooks/usePwa";
 
 interface AuthLayoutProps {
     children: ReactNode;
 }
 
 export function AuthLayout({ children }: AuthLayoutProps) {
+    const { canInstall, isInstalled, promptInstall } = usePwa();
+
     return (
         <div className="relative min-h-screen overflow-hidden bg-[var(--color-bg)] text-[var(--color-text)]">
         {/* Background glow */}
@@ -42,9 +45,22 @@ export function AuthLayout({ children }: AuthLayoutProps) {
                 </div>
             </div>
 
-            <div className="hidden items-center gap-2 text-[10px] uppercase tracking-[0.15em] text-[var(--color-text-muted)] sm:flex">
-                <ShieldCheck size={14} />
-                Secure Payroll Platform
+            <div className="flex items-center gap-3">
+                {canInstall && !isInstalled && (
+                    <button
+                        type="button"
+                        onClick={() => void promptInstall()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-brand)]/40 bg-[var(--color-brand-soft)] px-3 py-1.5 text-[11px] font-semibold text-[var(--color-brand)] transition-colors hover:bg-[var(--color-brand)] hover:text-[var(--color-bg)]"
+                    >
+                        <Download size={13} />
+                        Install App
+                    </button>
+                )}
+
+                <div className="hidden items-center gap-2 text-[10px] uppercase tracking-[0.15em] text-[var(--color-text-muted)] sm:flex">
+                    <ShieldCheck size={14} />
+                    Secure Payroll Platform
+                </div>
             </div>
             </header>
 

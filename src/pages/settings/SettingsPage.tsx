@@ -4,15 +4,22 @@ import {
   ExternalLink,
   LifeBuoy,
   Palette,
+  Smartphone,
 } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { buildHelpUrl } from "../../lib/supportConfig";
+import AppInstallSection from "./AppInstallSection";
 import HelpSection from "./HelpSection";
 import NotificationSettingsSection from "./NotificationSettingsSection";
 import SupportSection from "./SupportSection";
 import ThemeSettingsSection from "./ThemeSettingsSection";
 
-type SettingsTabId = "appearance" | "notifications" | "support" | "help";
+type SettingsTabId =
+  | "appearance"
+  | "notifications"
+  | "install"
+  | "support"
+  | "help";
 
 interface SettingsNavItem {
   id: SettingsTabId;
@@ -35,6 +42,12 @@ const SETTINGS_TABS: SettingsNavItem[] = [
     icon: Bell,
   },
   {
+    id: "install",
+    label: "App & Install",
+    description: "Desktop & mobile icon",
+    icon: Smartphone,
+  },
+  {
     id: "support",
     label: "Support",
     description: "Report an issue",
@@ -52,6 +65,7 @@ function resolveTab(raw: string | null): SettingsTabId {
   if (
     raw === "appearance" ||
     raw === "notifications" ||
+    raw === "install" ||
     raw === "support" ||
     raw === "help"
   ) {
@@ -135,6 +149,7 @@ export default function SettingsPage() {
         <section className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 sm:p-6">
           {activeTab === "appearance" && <ThemeSettingsSection />}
           {activeTab === "notifications" && <NotificationSettingsSection />}
+          {activeTab === "install" && <AppInstallSection />}
           {activeTab === "support" && <SupportSection />}
           {activeTab === "help" && <HelpSection />}
         </section>

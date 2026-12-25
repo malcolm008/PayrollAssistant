@@ -51,6 +51,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", resolvedTheme);
     localStorage.setItem(STORAGE_KEY, theme);
+
+    const themeColorMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeColorMeta) {
+      themeColorMeta.setAttribute(
+        "content",
+        resolvedTheme === "light" ? "#f2f5f5" : "#0c1010",
+      );
+    }
   }, [theme, resolvedTheme]);
 
   const setTheme = (newTheme: Theme) => {

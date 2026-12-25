@@ -6,14 +6,17 @@ import {
   CheckCheck,
   ChevronDown,
   Clock,
+  Download,
   FileBarChart2,
   LogOut,
   RefreshCw,
   Settings,
   ShieldAlert,
+  Smartphone,
   TrendingUp,
   Users,
   Wallet,
+  WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -21,6 +24,7 @@ import { useNavigate } from "react-router-dom";
 import { ROLES } from "../../data/roles";
 import { useAuth } from "../../hooks/useAuth";
 import { useNotifications } from "../../hooks/useNotifications";
+import { usePwa } from "../../hooks/usePwa";
 import { getInitials } from "../../lib/utils";
 import type {
   NotificationCategory,
@@ -37,6 +41,14 @@ interface TopBarProps {
 export function TopBar({ sidebarCollapsed }: TopBarProps) {
   const { user, company, logout } = useAuth();
   const navigate = useNavigate();
+  const {
+    canInstall,
+    isInstalled,
+    isOffline,
+    updateAvailable,
+    promptInstall,
+    applyUpdate,
+  } = usePwa();
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
@@ -113,6 +125,39 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
 
         {/* Right side */}
         <div className="ml-3 flex items-center gap-2 md:ml-6 md:gap-3">
+          {isOffline && (
+            <div
+              title="You are currently offline"
+              className="flex items-center gap-1.5 rounded-lg border border-[var(--color-warning)]/40 bg-[var(--color-warning-soft)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-warning)]"
+            >
+              <WifiOff size={13} />
+              <span className="hidden sm:inline">Offline</span>
+            </div>
+          )}
+
+          {updateAvailable && (
+            <button
+              type="button"
+              onClick={applyUpdate}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-brand)]/40 bg-[var(--color-brand-soft)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-brand)] transition-colors hover:bg-[var(--color-brand)] hover:text-[var(--color-bg)]"
+            >
+              <RefreshCw size={12} />
+              <span className="hidden sm:inline">Update App</span>
+            </button>
+          )}
+
+          {canInstall && !isInstalled && (
+            <button
+              type="button"
+              onClick={() => void promptInstall()}
+              title="Install Payroll Assistant on this device"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--color-brand)]/40 bg-[var(--color-brand-soft)] px-2.5 py-1.5 text-[11px] font-semibold text-[var(--color-brand)] transition-colors hover:bg-[var(--color-brand)] hover:text-[var(--color-bg)]"
+            >
+              <Download size={13} />
+              <span className="hidden sm:inline">Install App</span>
+            </button>
+          )}
+
           {/* Active company pill */}
           {company && (
             <div className="hidden items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 lg:flex">
@@ -351,6 +396,25 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
                 </div>
 
                 <div className="p-1.5">
+                  {!isInstalled && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        if (canInstall) {
+                          void promptInstall();
+                        } else {
+                          navigate("/settings?tab=install");
+                        }
+                      }}
+                      className="mb-1 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)]"
+                    >
+                      <Smartphone size={15} className="text-[var(--color-brand)]" />
+                      Install Desktop / Mobile App
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     role="menuitem"
