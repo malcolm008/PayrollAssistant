@@ -205,7 +205,7 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
                 <div className="flex items-center justify-between border-b border-[var(--color-border)] px-4 py-3">
                   <div>
                     <h3 className="text-sm font-semibold text-[var(--color-text)]">
-                      Notifications & Approvals
+                      Notifications | Approvals
                     </h3>
                   </div>
 
@@ -246,7 +246,7 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
                         : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                     }`}
                   >
-                    <span>Needs Review</span>
+                    <span>Review</span>
                     {pendingReviews.length > 0 && (
                       <span
                         className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
@@ -268,7 +268,7 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
                         : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                     }`}
                   >
-                    <span>Activity Feed</span>
+                    <span>Activity</span>
                     {unreadActivityCount > 0 && (
                       <span className="rounded-full bg-[var(--color-brand-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--color-brand)]">
                         {unreadActivityCount}
@@ -326,7 +326,7 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
                     className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--color-text-secondary)] transition-colors hover:text-[var(--color-brand)]"
                   >
                     <Settings size={12} />
-                    Browser & alert settings
+                    Notification settings
                   </button>
                   <button
                     type="button"
@@ -546,11 +546,6 @@ function ActivityNotificationRow({
         !item.read ? "bg-[var(--color-brand-soft)]/30" : ""
       }`}
     >
-      <div
-        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${badgeTone}`}
-      >
-        <CategoryIcon category={item.category} />
-      </div>
 
       <div className="min-w-0 flex-1">
         <div className="flex items-center justify-between gap-2">

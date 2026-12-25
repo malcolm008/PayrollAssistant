@@ -7,11 +7,10 @@ const STATIC_SHELL_ASSETS = [
   "/",
   "/index.html",
   "/manifest.webmanifest",
-  "/favicon.svg",
-  "/pwa-icon.svg",
-  "/icons/icon-192.png",
-  "/icons/icon-512.png",
-  "/icons/icon-maskable-512.png",
+  "/icons/favicon-64x64.png",
+  "/icons/android-chrome-192x192.png",
+  "/icons/android-chrome-512x512.png",
+  "/icons/android-chrome-maskable-512x512.png",
   "/icons/apple-touch-icon.png",
 ];
 

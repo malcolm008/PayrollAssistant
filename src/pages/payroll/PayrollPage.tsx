@@ -706,11 +706,6 @@ export function PayrollPage({ initialTab = "register" }: PayrollPageProps) {
       {/* HEADER */}
       <div className="flex flex-col gap-5 xl:flex-row xl:items-end xl:justify-between">
         <div>
-          <div className="mb-2 flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-[var(--color-brand)]">
-            <span className="h-px w-5 bg-[var(--color-brand)]" />
-            Payroll Calculation &amp; Register
-          </div>
-
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-text)]">
             Payroll Workspace
           </h1>

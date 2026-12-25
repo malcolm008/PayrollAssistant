@@ -139,9 +139,9 @@ export default function AppInstallSection() {
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-start gap-3.5">
               <img
-                src="/icons/icon-192.png"
+                src="/icons/android-chrome-192x192.png"
                 alt="Payroll Assistant app icon"
-                className="h-12 w-12 shrink-0 rounded-xl border border-[var(--color-border-strong)]"
+                className="h-12 w-12 shrink-0 rounded-xl border border-[var(--color-border-strong)] bg-white object-contain"
               />
               <div>
                 <h3 className="text-sm font-semibold text-[var(--color-text)]">

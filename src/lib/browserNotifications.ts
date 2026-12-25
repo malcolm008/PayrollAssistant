@@ -64,7 +64,7 @@ export function dispatchBrowserNotification(options: {
   }
 
   try {
-    const iconUrl = "/icons/icon-192.png";
+    const iconUrl = "/icons/android-chrome-192x192.png";
     const tag = options.tag ?? "payroll-system-notification";
 
     if ("serviceWorker" in navigator && navigator.serviceWorker.controller) {

@@ -369,7 +369,7 @@ function AttendanceRules({ draft, set }: SectionProps) {
             <NumberField
             label="Late grace period"
             suffix="minutes"
-            hint="Arriving within this time after the start isn't marked late."
+            hint="Arriving within this time after report-time isn't marked late."
             value={draft.lateGraceMinutes}
             onChange={(value) => set("lateGraceMinutes", value)}
             />
