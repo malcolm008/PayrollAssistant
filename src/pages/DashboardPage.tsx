@@ -2,20 +2,8 @@ import {
   Clock3,
   Percent,
   Plus,
-  Users,
-  WalletCards,
   FileText,
   MessageSquareText,
-  Calculator,
-  Settings2,
-  HatGlasses,
-  HousePlus,
-  ChartNetwork,
-  RotateCwFadingClock,
-  Landmark,
-  Clock,
-  UserRoundX,
-  ShieldCheck,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
@@ -44,6 +32,7 @@ import { TerminalBenefitsModal } from "../components/dashboard/TerminalBenefitsM
 import { useAuth } from "../hooks/useAuth";
 import { useEmployees } from "../hooks/useEmployees";
 import { usePayrollPeriod } from "../hooks/usePayrollPeriod";
+import { useSystemHealth } from "../hooks/useSystemHealth";
 import {
   canApproveTask,
   hasModuleAccess,
@@ -65,7 +54,7 @@ import type { BroadcastEmployee } from "../types/payslipBroadcast";
 
 interface OperationTileProps {
   title: string;
-  icon: React.ElementType;
+  icon?: React.ElementType;
   onClick?: () => void;
   accent?: "blueGreen";
 }
@@ -90,15 +79,21 @@ function OperationTile({
     <button
       type="button"
       onClick={onClick}
-      className={`group relative flex min-h-[128px] w-full flex-col justify-between rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:bg-[var(--color-surface-hover)] hover:shadow-lg ${styles.hover}`}
+      className={`group relative flex w-full flex-col justify-between rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-[var(--color-brand)]/40 hover:bg-[var(--color-surface-hover)] hover:shadow-lg ${
+        Icon ? "min-h-[128px]" : "min-h-[96px]"
+      } ${styles.hover}`}
     >
-      <div className="flex items-start justify-between">
-        <div
-          className={`flex h-10 w-10 items-center justify-center rounded-xl ${styles.iconBg}`}
-        >
-          <Icon size={19} className={styles.icon} strokeWidth={1.8} />
+      {Icon ? (
+        <div className="flex items-start justify-between">
+          <div
+            className={`flex h-10 w-10 items-center justify-center rounded-xl ${styles.iconBg}`}
+          >
+            <Icon size={19} className={styles.icon} strokeWidth={1.8} />
+          </div>
         </div>
-      </div>
+      ) : (
+        <span className="h-1 w-6 rounded-full bg-[var(--color-border-strong)] transition-all duration-200 group-hover:w-10 group-hover:bg-[var(--color-brand)]" />
+      )}
 
       <div className="mt-3">
         <h3 className="text-sm font-semibold text-[var(--color-text)]">
@@ -187,6 +182,7 @@ export function DashboardPage() {
 
   const { activePeriod } = usePayrollPeriod();
   const activePeriodName = activePeriod?.name ?? null;
+  const systemHealth = useSystemHealth();
 
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -404,25 +400,21 @@ export function DashboardPage() {
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                 <OperationTile
                   title="Cost Centers"
-                  icon={HatGlasses}
                   onClick={() => setShowCostCenters(true)}
                   accent="blueGreen"
                 />
                 <OperationTile
                   title="GL Accounts"
-                  icon={HousePlus}
                   onClick={() => setShowGLAccounts(true)}
                   accent="blueGreen"
                 />
                 <OperationTile
                   title="Account Allocation"
-                  icon={ChartNetwork}
                   onClick={() => setShowAccountAllocation(true)}
                   accent="blueGreen"
                 />
                 <OperationTile
                   title="Leave"
-                  icon={RotateCwFadingClock}
                   onClick={() =>
                     setShowLeaveWorkspace((current) => !current)
                   }
@@ -430,7 +422,6 @@ export function DashboardPage() {
                 />
                 <OperationTile
                   title="Payroll Configuration"
-                  icon={Settings2}
                   onClick={() => setShowPayrollConfig((current) => !current)}
                   accent="blueGreen"
                 />                
@@ -477,61 +468,51 @@ export function DashboardPage() {
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
                     <OperationTile
                       title="Income Tax Parameters"
-                      icon={Calculator}
                       onClick={() => setShowIncomeTax(true)}
                       accent="blueGreen"
                     />
                     <OperationTile
                       title="System Users"
-                      icon={Users}
                       onClick={() => setShowSystemUsers(true)}
                       accent="blueGreen"
                     />
                     <OperationTile
                       title="Approving Managers"
-                      icon={ShieldCheck}
                       onClick={() => setShowApprovingManagers(true)}
                       accent="blueGreen"
                     />
                     <OperationTile
                       title="Payment Variables"
-                      icon={WalletCards}
                       onClick={() => setShowPaymentVariable(true)}
                       accent="blueGreen"
                     />
                     <OperationTile
                       title="Deductions Variables"
-                      icon={WalletCards}
                       onClick={() => setShowVariables(true)}
                       accent="blueGreen"
                     />
                     <OperationTile
                       title="Company Bank Accounts"
-                      icon={Landmark}
                       onClick={() => setShowCompanyBankAccounts(true)}
                       accent="blueGreen"
                     />
                     <OperationTile
                       title="Payment Methods"
-                      icon={Landmark}
                       onClick={() => setShowPaymentMethods(true)}
                       accent="blueGreen"
                     />
                     <OperationTile
                       title="Company Configurations"
-                      icon={Landmark}
                       onClick={() => setShowCompanyConfig(true)}
                       accent="blueGreen"
                     />
                     <OperationTile
                       title="Time Configurations"
-                      icon={Clock}
                       onClick={() => setShowTimeConfig(true)}
                       accent="blueGreen"
                     />
                     <OperationTile
                       title="Terminal Benefits"
-                      icon={UserRoundX}
                       onClick={() => setShowTerminalConfig(true)}
                       accent="blueGreen"
                     />                  
@@ -644,10 +625,44 @@ export function DashboardPage() {
         ========================================================= */}
         <div className="mt-10 flex flex-col gap-2 border-t border-[var(--color-border)] pt-5 text-[10px] text-[var(--color-text-muted)] sm:flex-row sm:items-center sm:justify-between">
           <span>ME-COMPUTER SOFTWARE LTD</span>
-          <span className="flex items-center gap-2">
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--color-success)]" />
-            System operational
-          </span>
+          <button
+            type="button"
+            onClick={() => void systemHealth.refresh()}
+            title={
+              systemHealth.lastCheckedAt
+                ? `Last checked at ${systemHealth.lastCheckedAt.toLocaleTimeString()} — click to re-check`
+                : "Click to check system connection"
+            }
+            className="flex items-center gap-2 self-start transition-colors hover:text-[var(--color-text)] sm:self-auto"
+          >
+            <span className="relative flex h-2 w-2 items-center justify-center">
+              {systemHealth.status === "operational" && (
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[var(--color-success)] opacity-60" />
+              )}
+              <span
+                className={`relative inline-flex h-1.5 w-1.5 rounded-full ${
+                  systemHealth.status === "operational"
+                    ? "bg-[var(--color-success)]"
+                    : systemHealth.status === "offline"
+                      ? "bg-[var(--color-danger)]"
+                      : systemHealth.status === "degraded"
+                        ? "bg-[var(--color-warning)]"
+                        : "animate-pulse bg-[var(--color-text-muted)]"
+                }`}
+              />
+            </span>
+            <span
+              className={
+                systemHealth.status === "offline"
+                  ? "font-medium text-[var(--color-danger)]"
+                  : systemHealth.status === "degraded"
+                    ? "font-medium text-[var(--color-warning)]"
+                    : ""
+              }
+            >
+              {systemHealth.message}
+            </span>
+          </button>
         </div>
       </div>
     </div>

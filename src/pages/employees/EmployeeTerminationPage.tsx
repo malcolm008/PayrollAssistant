@@ -1,6 +1,8 @@
 import {
   AlertTriangle,
+  Award,
   BriefcaseBusiness,
+  Calculator,
   CalendarDays,
   CheckCircle2,
   ChevronDown,
@@ -8,18 +10,37 @@ import {
   Clock3,
   FileText,
   Landmark,
+  RefreshCw,
   Search,
+  Trash2,
   UserRound,
   WalletCards,
   X,
+  XCircle,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
+import { useAuth } from "../../hooks/useAuth";
 import { useEmployees } from "../../hooks/useEmployees";
+import { useTerminalBenefits, type TerminalBenefit } from "../../hooks/useTerminalBenefits";
 import { useTerminations } from "../../hooks/useTerminations";
+import { calculatePayeFromBands, round2 } from "../../lib/payrollCalculator";
+import { canApproveTask } from "../../lib/permissions";
+import { fetchAdvances } from "../../services/advances";
+import { fetchIncomeTaxBands, resolveTaxBandsForPeriod } from "../../services/incomeTax";
+import { fetchLoans } from "../../services/loans";
+import { fetchPayrollInputsSnapshot } from "../../services/payrollInput";
+import { fetchCompanyStatutorySettings } from "../../services/payrollRuns";
 import type { Employee } from "../../types/employees";
+import {
+  DEFAULT_STATUTORY_SETTINGS,
+  type CompanyStatutorySettings,
+} from "../../types/payrollCalculation";
+import type { TaxBand } from "../../types/taxBand";
 import type {
   EmployeeTermination,
+  TerminalBenefitCalculationMethod,
+  TerminalBenefitSettlementItem,
   TerminationSettlement,
 } from "../../types/termination";
 
@@ -100,10 +121,7 @@ const EMPTY_SETTLEMENT: SettlementForm = {
   pensionType: "",
 };
 
-function formatCurrency(
-  amount: number,
-  currency = "TZS",
-) {
+function formatCurrency(amount: number, currency = "TZS") {
   try {
     return new Intl.NumberFormat("en-TZ", {
       style: "currency",
@@ -127,13 +145,107 @@ function getEmploymentDate(employee: Employee) {
   const employeeWithDate = employee as Employee & {
     employmentDate?: string;
   };
-
   return employeeWithDate.employmentDate || "";
 }
 
-function getInitialSettlement(
-  employee: Employee,
-): SettlementForm {
+function calculateYearsOfService(
+  employmentDate: string,
+  terminationDate: string,
+): number {
+  if (!employmentDate || !terminationDate) return 0;
+  const start = new Date(employmentDate).getTime();
+  const end = new Date(terminationDate).getTime();
+  if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) {
+    return 0;
+  }
+  return round2((end - start) / (365.25 * 24 * 60 * 60 * 1000));
+}
+
+function formatBenefitMethodBadge(
+  method: TerminalBenefitCalculationMethod,
+  defaultValue: number,
+  currency: string,
+): string {
+  switch (method) {
+    case "fixed":
+      return `Fixed ${formatCurrency(defaultValue, currency)}`;
+    case "percent_basic":
+      return `${defaultValue}% of Basic`;
+    case "days_basic":
+      return `${defaultValue} days basic`;
+    case "years_of_service":
+      return `${formatCurrency(defaultValue, currency)} / yr`;
+    default:
+      return "Manual";
+  }
+}
+
+function computeTerminalBenefitAmount(
+  benefit: TerminalBenefit,
+  basicPay: number,
+  yearsOfService: number,
+): number {
+  const val = Number(benefit.defaultValue || 0);
+  switch (benefit.calculationMethod) {
+    case "fixed":
+      return round2(Math.max(0, val));
+    case "percent_basic":
+      return round2(Math.max(0, basicPay * (val / 100)));
+    case "days_basic":
+      return round2(Math.max(0, (basicPay / 26) * val));
+    case "years_of_service":
+      return round2(Math.max(0, val * yearsOfService));
+    default:
+      return round2(Math.max(0, val));
+  }
+}
+
+function buildBenefitItemsFromCatalog(
+  activeBenefits: TerminalBenefit[],
+  basicPay: number,
+  yearsOfService: number,
+  decisions: Record<string, { included?: boolean; amount?: number }>,
+): TerminalBenefitSettlementItem[] {
+  return activeBenefits.map((benefit) => {
+    const decision = decisions[benefit.id];
+    const computed = computeTerminalBenefitAmount(
+      benefit,
+      basicPay,
+      yearsOfService,
+    );
+
+    return {
+      benefitId:         benefit.id,
+      picklistItemId:    benefit.picklistItemId,
+      name:              benefit.name,
+      description:       benefit.description,
+      calculationMethod: benefit.calculationMethod,
+      defaultValue:      benefit.defaultValue,
+      taxable:           benefit.taxable,
+      pensionable:       benefit.pensionable,
+      included:          decision?.included ?? true,
+      amount:            decision?.amount !== undefined ? decision.amount : computed,
+    };
+  });
+}
+
+function resolveEmployeePensionRate(
+  scheme: string,
+  statutory: CompanyStatutorySettings,
+): number {
+  switch (scheme.trim().toUpperCase()) {
+    case "NSSF":
+      return statutory.nssfEmployeePercent;
+    case "PSSSF":
+      return statutory.psssfEmployeePercent;
+    case "ZSSF":
+      return statutory.zssfEmployeePercent;
+    default:
+      return statutory.otherEmployeePercent;
+  }
+}
+
+function getInitialSettlement(employee: Employee): SettlementForm {
   return {
     ...EMPTY_SETTLEMENT,
     basicPay: employee.salary || 0,
@@ -144,28 +256,34 @@ function SectionHeader({
   icon,
   title,
   description,
+  action,
 }: {
   icon: React.ReactNode;
   title: string;
   description?: string;
+  action?: React.ReactNode;
 }) {
   return (
-    <div className="flex items-center gap-3 border-b border-[var(--color-border)] px-5 py-4">
-      <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
-        {icon}
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--color-border)] px-5 py-4">
+      <div className="flex items-center gap-3">
+        <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
+          {icon}
+        </div>
+
+        <div>
+          <h2 className="text-sm font-semibold text-[var(--color-text)]">
+            {title}
+          </h2>
+
+          {description && (
+            <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+              {description}
+            </p>
+          )}
+        </div>
       </div>
 
-      <div>
-        <h2 className="text-sm font-semibold text-[var(--color-text)]">
-          {title}
-        </h2>
-
-        {description && (
-          <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-            {description}
-          </p>
-        )}
-      </div>
+      {action}
     </div>
   );
 }
@@ -181,11 +299,7 @@ function FieldLabel({
     <label className="mb-1.5 block text-xs font-medium text-[var(--color-text-secondary)]">
       {children}
 
-      {required && (
-        <span className="ml-1 text-[var(--color-danger)]">
-          *
-        </span>
-      )}
+      {required && <span className="ml-1 text-[var(--color-danger)]">*</span>}
     </label>
   );
 }
@@ -205,9 +319,7 @@ function ReadonlyField({
 
       <div className="flex min-h-10 items-center gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-3 text-sm text-[var(--color-text)]">
         {icon && (
-          <span className="text-[var(--color-text-muted)]">
-            {icon}
-          </span>
+          <span className="text-[var(--color-text-muted)]">{icon}</span>
         )}
 
         <span className={value ? "" : "text-[var(--color-text-muted)]"}>
@@ -250,9 +362,7 @@ function NumberField({
           step={step}
           value={value}
           disabled={disabled}
-          onChange={(event) =>
-            onChange(Number(event.target.value) || 0)
-          }
+          onChange={(event) => onChange(Number(event.target.value) || 0)}
           className="h-10 min-w-0 flex-1 bg-transparent px-3 text-sm text-[var(--color-text)] outline-none disabled:cursor-not-allowed disabled:opacity-60"
         />
       </div>
@@ -283,11 +393,7 @@ function SelectField({
           onChange={(event) => onChange(event.target.value)}
           className="h-10 w-full appearance-none rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-3 pr-9 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
         >
-          {placeholder && (
-            <option value="">
-              {placeholder}
-            </option>
-          )}
+          {placeholder && <option value="">{placeholder}</option>}
 
           {options.map((option) => (
             <option key={option} value={option}>
@@ -322,15 +428,11 @@ function SummaryMetric({
           : "border-[var(--color-border)] bg-[var(--color-surface-raised)]"
       }`}
     >
-      <p className="text-xs text-[var(--color-text-muted)]">
-        {label}
-      </p>
+      <p className="text-xs text-[var(--color-text-muted)]">{label}</p>
 
       <p
         className={`mt-1.5 text-lg font-semibold ${
-          emphasis
-            ? "text-[var(--color-brand)]"
-            : "text-[var(--color-text)]"
+          emphasis ? "text-[var(--color-brand)]" : "text-[var(--color-text)]"
         }`}
       >
         {value}
@@ -339,21 +441,82 @@ function SummaryMetric({
   );
 }
 
+function SlipRow({
+  label,
+  value,
+  currency,
+  strong = false,
+  tag,
+}: {
+  label: string;
+  value: number;
+  currency: string;
+  strong?: boolean;
+  tag?: string;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-4 text-sm">
+      <span
+        className={
+          strong
+            ? "font-semibold text-[var(--color-text)]"
+            : "text-[var(--color-text-secondary)]"
+        }
+      >
+        {label}
+        {tag && (
+          <span className="ml-2 rounded bg-[var(--color-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-text-muted)]">
+            {tag}
+          </span>
+        )}
+      </span>
+
+      <span
+        className={
+          strong
+            ? "font-semibold text-[var(--color-text)]"
+            : "text-[var(--color-text)]"
+        }
+      >
+        {formatCurrency(value, currency)}
+      </span>
+    </div>
+  );
+}
+
 function TerminalSlipModal({
-  employee,
+  employeeNumber,
+  employeeName,
+  department,
   terminationDate,
+  yearsOfService,
   reason,
   settlement,
+  terminalBenefits,
   currency,
   onClose,
 }: {
-  employee: Employee;
+  employeeNumber: string;
+  employeeName: string;
+  department: string;
   terminationDate: string;
+  yearsOfService: number;
   reason: string;
   settlement: SettlementForm;
+  terminalBenefits: TerminalBenefitSettlementItem[];
   currency: string;
   onClose: () => void;
 }) {
+  const includedBenefits = terminalBenefits.filter((b) => b.included);
+  const terminalBenefitsTotal = includedBenefits.reduce(
+    (sum, b) => sum + Number(b.amount || 0),
+    0,
+  );
+  const taxableTerminalBenefits = includedBenefits.reduce(
+    (sum, b) => sum + (b.taxable ? Number(b.amount || 0) : 0),
+    0,
+  );
+
   const grossPay =
     settlement.basicPay +
     settlement.houseAllowance +
@@ -366,7 +529,8 @@ function TerminalSlipModal({
     settlement.leaveAllowance +
     settlement.otherNonTaxableAllowance +
     settlement.arrears +
-    settlement.bonus;
+    settlement.bonus +
+    terminalBenefitsTotal;
 
   const taxableGross =
     settlement.basicPay +
@@ -378,7 +542,8 @@ function TerminalSlipModal({
     settlement.sundayPublicOtAmount +
     settlement.leavePay +
     settlement.arrears +
-    settlement.bonus;
+    settlement.bonus +
+    taxableTerminalBenefits;
 
   const totalDeduction =
     settlement.pension +
@@ -406,7 +571,8 @@ function TerminalSlipModal({
             </h2>
 
             <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
-              Preview of the employee's final settlement
+              Preview of the employee&apos;s final settlement including configured
+              terminal benefits
             </p>
           </div>
 
@@ -423,7 +589,7 @@ function TerminalSlipModal({
           <div className="rounded-xl border border-[var(--color-border)] bg-[var(--color-surface-raised)]">
             <div className="border-b border-[var(--color-border)] p-6 text-center">
               <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[var(--color-brand)]">
-                Payroll Core
+                Payroll Assistant
               </p>
 
               <h1 className="mt-2 text-xl font-semibold text-[var(--color-text)]">
@@ -435,32 +601,21 @@ function TerminalSlipModal({
               </p>
             </div>
 
-            <div className="grid gap-4 border-b border-[var(--color-border)] p-6 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-4 border-b border-[var(--color-border)] p-6 sm:grid-cols-2 lg:grid-cols-5">
+              <ReadonlyField label="Employee Number" value={employeeNumber} />
+              <ReadonlyField label="Employee Name" value={employeeName} />
+              <ReadonlyField label="Department" value={department} />
+              <ReadonlyField label="Termination Date" value={terminationDate} />
               <ReadonlyField
-                label="Employee Number"
-                value={employee.employeeNumber}
-              />
-
-              <ReadonlyField
-                label="Employee Name"
-                value={getEmployeeFullName(employee)}
-              />
-
-              <ReadonlyField
-                label="Department"
-                value={employee.department}
-              />
-
-              <ReadonlyField
-                label="Termination Date"
-                value={terminationDate}
+                label="Service Length"
+                value={`${yearsOfService.toFixed(2)} yrs`}
               />
             </div>
 
             <div className="grid gap-6 p-6 lg:grid-cols-2">
               <div>
                 <h3 className="mb-3 text-sm font-semibold text-[var(--color-text)]">
-                  Earnings
+                  Earnings &amp; Terminal Benefits
                 </h3>
 
                 <div className="space-y-2">
@@ -469,72 +624,88 @@ function TerminalSlipModal({
                     value={settlement.basicPay}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="House Allowance"
                     value={settlement.houseAllowance}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Responsibility"
                     value={settlement.responsibilityAllowance}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Utility"
                     value={settlement.utilityAllowance}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Notice Payment"
                     value={settlement.noticePayment}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Normal Overtime"
                     value={settlement.normalOtAmount}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Public Holiday Overtime"
                     value={settlement.sundayPublicOtAmount}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Leave Pay"
                     value={settlement.leavePay}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Leave Allowance"
                     value={settlement.leaveAllowance}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Arrears"
                     value={settlement.arrears}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Bonus"
                     value={settlement.bonus}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Other Non-Taxable Payment"
                     value={settlement.otherNonTaxableAllowance}
                     currency={currency}
                   />
+
+                  {includedBenefits.length > 0 && (
+                    <div className="mt-3 border-t border-[var(--color-border)] pt-3">
+                      <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--color-brand)]">
+                        Dashboard Terminal Benefits
+                      </p>
+                      <div className="space-y-1.5">
+                        {includedBenefits.map((benefit) => (
+                          <SlipRow
+                            key={benefit.benefitId}
+                            label={benefit.name}
+                            value={benefit.amount}
+                            currency={currency}
+                            tag={benefit.taxable ? "Taxable" : "Non-Taxable"}
+                          />
+                        ))}
+                      </div>
+                      <div className="mt-2 border-t border-[var(--color-border)]/60 pt-2">
+                        <SlipRow
+                          label="Terminal Benefits Subtotal"
+                          value={terminalBenefitsTotal}
+                          currency={currency}
+                          strong
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -549,25 +720,21 @@ function TerminalSlipModal({
                     value={settlement.pension}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="PAYE"
                     value={settlement.paye}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Salary Advance"
                     value={settlement.salaryAdvance}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Outstanding Loans"
                     value={settlement.outstandingLoans}
                     currency={currency}
                   />
-
                   <SlipRow
                     label="Other Deduction"
                     value={settlement.otherDeduction}
@@ -591,15 +758,10 @@ function TerminalSlipModal({
                 label="Gross Pay"
                 value={formatCurrency(grossPay, currency)}
               />
-
               <SummaryMetric
                 label="Taxable Gross"
-                value={formatCurrency(
-                  taxableGross,
-                  currency,
-                )}
+                value={formatCurrency(taxableGross, currency)}
               />
-
               <SummaryMetric
                 label="Take Home"
                 value={formatCurrency(takeHome, currency)}
@@ -613,9 +775,8 @@ function TerminalSlipModal({
                   <p className="text-xs text-[var(--color-text-muted)]">
                     Termination Reason
                   </p>
-
                   <p className="mt-1 text-sm font-medium text-[var(--color-text)]">
-                    {reason}
+                    {reason || "—"}
                   </p>
                 </div>
 
@@ -623,7 +784,6 @@ function TerminalSlipModal({
                   <p className="text-xs text-[var(--color-text-muted)]">
                     Pension Type
                   </p>
-
                   <p className="mt-1 text-sm font-medium text-[var(--color-text)]">
                     {settlement.pensionType || "—"}
                   </p>
@@ -648,152 +808,213 @@ function TerminalSlipModal({
   );
 }
 
-function SlipRow({
-  label,
-  value,
-  currency,
-  strong = false,
-}: {
-  label: string;
-  value: number;
-  currency: string;
-  strong?: boolean;
-}) {
-  return (
-    <div className="flex items-center justify-between gap-4 text-sm">
-      <span
-        className={
-          strong
-            ? "font-semibold text-[var(--color-text)]"
-            : "text-[var(--color-text-secondary)]"
-        }
-      >
-        {label}
-      </span>
-
-      <span
-        className={
-          strong
-            ? "font-semibold text-[var(--color-text)]"
-            : "text-[var(--color-text)]"
-        }
-      >
-        {formatCurrency(value, currency)}
-      </span>
-    </div>
-  );
-}
-
 export default function EmployeeTerminationPage() {
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? null;
+  const canApproveTermination = canApproveTask(user, "termination");
+
   const { employees, updateEmployee } = useEmployees();
-  const { addTermination, getTermination } =
-    useTerminations();
+  const {
+    benefits: dashboardTerminalBenefits,
+    loading: loadingBenefits,
+  } = useTerminalBenefits();
+  const {
+    terminations,
+    addTermination,
+    approveTermination,
+    rejectTermination,
+    getTermination,
+    deleteTermination,
+  } = useTerminations();
+
+  const [statutorySettings, setStatutorySettings] =
+    useState<CompanyStatutorySettings>(DEFAULT_STATUTORY_SETTINGS);
+  const [taxBands, setTaxBands] = useState<TaxBand[]>([]);
+
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+
+    async function loadRules() {
+      const [statRes, taxRes] = await Promise.allSettled([
+        fetchCompanyStatutorySettings(companyId!),
+        fetchIncomeTaxBands(companyId!),
+      ]);
+
+      if (cancelled) return;
+      if (statRes.status === "fulfilled") {
+        setStatutorySettings(statRes.value);
+      }
+      if (taxRes.status === "fulfilled") {
+        setTaxBands(resolveTaxBandsForPeriod(taxRes.value, null).bands);
+      }
+    }
+
+    void loadRules();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId]);
+
+  const activeCatalogBenefits = useMemo(
+    () => dashboardTerminalBenefits.filter((b) => b.active),
+    [dashboardTerminalBenefits],
+  );
 
   const [search, setSearch] = useState("");
-  const [selectedEmployeeId, setSelectedEmployeeId] =
-    useState("");
-
-  const [terminationDate, setTerminationDate] =
-    useState(getToday());
-
+  const [selectedEmployeeId, setSelectedEmployeeId] = useState("");
+  const [terminationDate, setTerminationDate] = useState(getToday());
   const [reason, setReason] = useState("");
+  const [settlement, setSettlement] = useState<SettlementForm>(EMPTY_SETTLEMENT);
+  const [benefitDecisions, setBenefitDecisions] = useState<
+    Record<string, { included?: boolean; amount?: number }>
+  >({});
 
-  const [settlement, setSettlement] =
-    useState<SettlementForm>(EMPTY_SETTLEMENT);
-
-  const [showEmployeeList, setShowEmployeeList] =
-    useState(false);
-
-  const [showPreview, setShowPreview] =
-    useState(false);
-
-  const [showConfirmation, setShowConfirmation] =
-    useState(false);
-
+  const [showEmployeeList, setShowEmployeeList] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [historySlip, setHistorySlip] = useState<EmployeeTermination | null>(
+    null,
+  );
+  const [showConfirmation, setShowConfirmation] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
 
   const selectedEmployee = useMemo(
     () =>
-      employees.find(
-        (employee) =>
-          employee.id === selectedEmployeeId,
-      ) ?? null,
+      employees.find((employee) => employee.id === selectedEmployeeId) ?? null,
     [employees, selectedEmployeeId],
+  );
+
+  const yearsOfService = useMemo(
+    () =>
+      selectedEmployee
+        ? calculateYearsOfService(
+            getEmploymentDate(selectedEmployee),
+            terminationDate,
+          )
+        : 0,
+    [selectedEmployee, terminationDate],
+  );
+
+  const benefitItems = useMemo(
+    () =>
+      selectedEmployee
+        ? buildBenefitItemsFromCatalog(
+            activeCatalogBenefits,
+            settlement.basicPay,
+            yearsOfService,
+            benefitDecisions,
+          )
+        : [],
+    [
+      selectedEmployee,
+      activeCatalogBenefits,
+      settlement.basicPay,
+      yearsOfService,
+      benefitDecisions,
+    ],
   );
 
   const filteredEmployees = useMemo(() => {
     const query = search.trim().toLowerCase();
-
     if (!query) {
-      return employees.filter(
-        (employee) => employee.status === "Active",
-      );
+      return employees.filter((employee) => employee.status === "Active");
     }
 
     return employees.filter((employee) => {
-      if (employee.status !== "Active") {
-        return false;
-      }
-
-      const fullName =
-        getEmployeeFullName(employee).toLowerCase();
-
+      if (employee.status !== "Active") return false;
+      const fullName = getEmployeeFullName(employee).toLowerCase();
       return (
         fullName.includes(query) ||
-        employee.employeeNumber
-          .toLowerCase()
-          .includes(query) ||
-        employee.department
-          .toLowerCase()
-          .includes(query) ||
-        employee.costCode
-          .toLowerCase()
-          .includes(query) ||
-        employee.jobTitle
-          .toLowerCase()
-          .includes(query)
+        employee.employeeNumber.toLowerCase().includes(query) ||
+        employee.department.toLowerCase().includes(query) ||
+        employee.costCode.toLowerCase().includes(query) ||
+        employee.jobTitle.toLowerCase().includes(query)
       );
     });
   }, [employees, search]);
 
-  const currency =
-    selectedEmployee?.currency || "TZS";
+  const currency = selectedEmployee?.currency || "TZS";
 
-  const grossPay =
+  const includedBenefits = useMemo(
+    () => benefitItems.filter((item) => item.included),
+    [benefitItems],
+  );
+
+  const terminalBenefitsTotal = useMemo(
+    () =>
+      round2(
+        includedBenefits.reduce(
+          (sum, item) => sum + Number(item.amount || 0),
+          0,
+        ),
+      ),
+    [includedBenefits],
+  );
+
+  const taxableTerminalBenefitsTotal = useMemo(
+    () =>
+      round2(
+        includedBenefits.reduce(
+          (sum, item) => sum + (item.taxable ? Number(item.amount || 0) : 0),
+          0,
+        ),
+      ),
+    [includedBenefits],
+  );
+
+  const pensionableTerminalBenefitsTotal = useMemo(
+    () =>
+      round2(
+        includedBenefits.reduce(
+          (sum, item) =>
+            sum + (item.pensionable ? Number(item.amount || 0) : 0),
+          0,
+        ),
+      ),
+    [includedBenefits],
+  );
+
+  const grossPay = round2(
     settlement.basicPay +
-    settlement.houseAllowance +
-    settlement.responsibilityAllowance +
-    settlement.utilityAllowance +
-    settlement.noticePayment +
-    settlement.normalOtAmount +
-    settlement.sundayPublicOtAmount +
-    settlement.leavePay +
-    settlement.leaveAllowance +
-    settlement.otherNonTaxableAllowance +
-    settlement.arrears +
-    settlement.bonus;
+      settlement.houseAllowance +
+      settlement.responsibilityAllowance +
+      settlement.utilityAllowance +
+      settlement.noticePayment +
+      settlement.normalOtAmount +
+      settlement.sundayPublicOtAmount +
+      settlement.leavePay +
+      settlement.leaveAllowance +
+      settlement.otherNonTaxableAllowance +
+      settlement.arrears +
+      settlement.bonus +
+      terminalBenefitsTotal,
+  );
 
-  const taxableGross =
+  const taxableGross = round2(
     settlement.basicPay +
-    settlement.houseAllowance +
-    settlement.responsibilityAllowance +
-    settlement.utilityAllowance +
-    settlement.noticePayment +
-    settlement.normalOtAmount +
-    settlement.sundayPublicOtAmount +
-    settlement.leavePay +
-    settlement.arrears +
-    settlement.bonus;
+      settlement.houseAllowance +
+      settlement.responsibilityAllowance +
+      settlement.utilityAllowance +
+      settlement.noticePayment +
+      settlement.normalOtAmount +
+      settlement.sundayPublicOtAmount +
+      settlement.leavePay +
+      settlement.arrears +
+      settlement.bonus +
+      taxableTerminalBenefitsTotal,
+  );
 
-  const totalDeduction =
+  const totalDeduction = round2(
     settlement.pension +
-    settlement.paye +
-    settlement.salaryAdvance +
-    settlement.outstandingLoans +
-    settlement.otherDeduction;
+      settlement.paye +
+      settlement.salaryAdvance +
+      settlement.outstandingLoans +
+      settlement.otherDeduction,
+  );
 
-  const takeHome = grossPay - totalDeduction;
+  const takeHome = round2(grossPay - totalDeduction);
 
   const updateSettlement = (
     field: keyof SettlementForm,
@@ -805,20 +1026,134 @@ export default function EmployeeTerminationPage() {
     }));
   };
 
-  const selectEmployee = (employee: Employee) => {
+  const toggleBenefitIncluded = (benefitId: string) => {
+    setBenefitDecisions((current) => {
+      const existing = current[benefitId];
+      const currentIncluded = existing?.included ?? true;
+      return {
+        ...current,
+        [benefitId]: {
+          ...existing,
+          included: !currentIncluded,
+        },
+      };
+    });
+  };
+
+  const updateBenefitAmount = (benefitId: string, amount: number) => {
+    setBenefitDecisions((current) => ({
+      ...current,
+      [benefitId]: {
+        ...current[benefitId],
+        amount: Math.max(0, amount),
+      },
+    }));
+  };
+
+  const recalculateFromDashboardRules = () => {
+    if (!selectedEmployee) return;
+    setBenefitDecisions((current) => {
+      const next: Record<string, { included?: boolean; amount?: number }> = {};
+      for (const [id, entry] of Object.entries(current)) {
+        next[id] = { included: entry.included };
+      }
+      return next;
+    });
+  };
+
+  const autoCalculateStatutoryDeductions = () => {
+    const scheme = settlement.pensionType || "NSSF";
+    const pensionRate = resolveEmployeePensionRate(scheme, statutorySettings);
+    const pensionBase = Math.max(
+      0,
+      settlement.basicPay + pensionableTerminalBenefitsTotal,
+    );
+    const pension = settlement.pensionType
+      ? round2(pensionBase * (pensionRate / 100))
+      : 0;
+    const chargeableIncome = Math.max(0, taxableGross - pension);
+    const paye = calculatePayeFromBands(chargeableIncome, taxBands).tax;
+
+    setSettlement((current) => ({
+      ...current,
+      pension,
+      paye,
+    }));
+  };
+
+  const selectEmployee = async (employee: Employee) => {
     setSelectedEmployeeId(employee.id);
     setSearch(getEmployeeFullName(employee));
-    setSettlement(getInitialSettlement(employee));
+    const initial = getInitialSettlement(employee);
+    setSettlement(initial);
+    setBenefitDecisions({});
     setReason("");
     setError("");
     setMessage("");
     setShowEmployeeList(false);
+
+    if (!companyId) return;
+
+    const [inputsRes, loansRes, advancesRes] = await Promise.allSettled([
+      fetchPayrollInputsSnapshot(companyId, null),
+      fetchLoans(companyId),
+      fetchAdvances(companyId),
+    ]);
+
+    let nextBasic = initial.basicPay;
+    let nextPensionType = "";
+    let nextLoans = 0;
+    let nextAdvances = 0;
+
+    if (inputsRes.status === "fulfilled") {
+      const profile = inputsRes.value.profiles.find(
+        (p) => p.employeeId === employee.id,
+      );
+      if (profile) {
+        if (profile.basicSalary > 0) nextBasic = profile.basicSalary;
+        if (profile.pensionMember && profile.pensionScheme) {
+          nextPensionType = profile.pensionScheme;
+        }
+      }
+    }
+
+    if (loansRes.status === "fulfilled") {
+      nextLoans = loansRes.value
+        .filter(
+          (l) =>
+            (l.employeeId === employee.id ||
+              l.employeeNumber === employee.employeeNumber) &&
+            (l.status === "Active" || l.status === "Approved") &&
+            l.totalRepayable > l.recoveredAmount,
+        )
+        .reduce((sum, l) => sum + Math.max(0, l.totalRepayable - l.recoveredAmount), 0);
+    }
+
+    if (advancesRes.status === "fulfilled") {
+      nextAdvances = advancesRes.value
+        .filter(
+          (a) =>
+            a.employeeNumber === employee.employeeNumber &&
+            (a.status === "Approved" || a.status === "Paid") &&
+            a.amount > a.recovered,
+        )
+        .reduce((sum, a) => sum + Math.max(0, a.amount - a.recovered), 0);
+    }
+
+    setSettlement((curr) => ({
+      ...curr,
+      basicPay:         nextBasic,
+      pensionType:      nextPensionType || curr.pensionType,
+      outstandingLoans: round2(nextLoans),
+      salaryAdvance:    round2(nextAdvances),
+    }));
   };
 
   const clearEmployee = () => {
     setSelectedEmployeeId("");
     setSearch("");
     setSettlement(EMPTY_SETTLEMENT);
+    setBenefitDecisions({});
     setReason("");
     setError("");
     setMessage("");
@@ -860,108 +1195,124 @@ export default function EmployeeTerminationPage() {
   const handlePreview = () => {
     setError("");
     setMessage("");
-
-    if (!validateTermination()) {
-      return;
-    }
-
+    if (!validateTermination()) return;
     setShowPreview(true);
   };
 
-    const handlePerformTermination = () => {
+  const handlePerformTermination = () => {
     setError("");
     setMessage("");
+    if (!validateTermination() || !selectedEmployee) return;
 
-    const employee = selectedEmployee;
-
-    if (!employee) {
-        setError("Please select an employee first.");
-        return;
-    }
-
-    if (employee.status !== "Active") {
-        setError(
-        "This employee is already inactive and cannot be terminated again.",
-        );
-        return;
-    }
-
-    if (!terminationDate) {
-        setError("Please enter a termination date.");
-        return;
-    }
-
-    if (!reason) {
-        setError("Please select a termination reason.");
-        return;
-    }
-
-    if (terminationDate < getEmploymentDate(employee)) {
-        setError(
-        "Termination date cannot be earlier than the employment date.",
-        );
-        return;
-    }
-
-    const existingTermination = getTermination(employee.id);
-
+    const existingTermination = getTermination(selectedEmployee.id);
     if (existingTermination) {
-        setError(
-        "A termination record already exists for this employee.",
-        );
-        return;
+      setError(
+        `A termination record (${existingTermination.status ?? "Completed"}) already exists for this employee.`,
+      );
+      return;
     }
 
     setShowConfirmation(true);
-    };
+  };
 
-    const confirmTermination = () => {
+  const confirmTermination = async () => {
     const employee = selectedEmployee;
+    if (!employee || submitting) return;
 
-    if (!employee) {
-        return;
-    }
-
-    const settlementRecord: TerminationSettlement = {
+    setSubmitting(true);
+    setError("");
+    try {
+      const settlementRecord: TerminationSettlement = {
         ...settlement,
+        terminalBenefits: benefitItems,
+        terminalBenefitsTotal,
         grossPay,
         taxableGross,
         totalDeduction,
         takeHome,
-    };
+      };
 
-    const termination: EmployeeTermination = {
-        id: crypto.randomUUID(),
+      const nowIso = new Date().toISOString();
+      const status = canApproveTermination ? "Completed" : "Pending Approval";
 
-        employeeId: employee.id,
-        employeeNumber: employee.employeeNumber,
-
-        employeeName: getEmployeeFullName(employee),
-        department: employee.department,
-        costCode: employee.costCode,
-
-        employmentDate: getEmploymentDate(employee),
+      const termination: EmployeeTermination = {
+        id:              crypto.randomUUID(),
+        companyId:       companyId ?? undefined,
+        employeeId:      employee.id,
+        employeeNumber:  employee.employeeNumber,
+        employeeName:    getEmployeeFullName(employee),
+        department:      employee.department,
+        costCode:        employee.costCode,
+        employmentDate:  getEmploymentDate(employee),
         terminationDate,
+        yearsOfService,
         reason,
+        status,
+        submittedBy:     user?.name,
+        approvedBy:      canApproveTermination ? user?.name : undefined,
+        approvedAt:      canApproveTermination ? nowIso : undefined,
+        settlement:      settlementRecord,
+        terminatedAt:    nowIso,
+      };
 
-        settlement: settlementRecord,
+      await addTermination(termination);
 
-        terminatedAt: new Date().toISOString(),
-    };
+      if (canApproveTermination) {
+        updateEmployee({
+          ...employee,
+          status: "Inactive",
+        });
+      }
 
-    addTermination(termination);
+      setShowConfirmation(false);
+      setMessage(
+        canApproveTermination
+          ? `${getEmployeeFullName(employee)} has been terminated with ${includedBenefits.length} terminal benefit item(s).`
+          : `${getEmployeeFullName(employee)}'s termination settlement was submitted for approval.`,
+      );
+      clearEmployee();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to save termination.",
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
-    updateEmployee({
-        ...employee,
-        status: "Inactive",
-    });
+  const handleApproveRecord = async (record: EmployeeTermination) => {
+    setError("");
+    setMessage("");
+    try {
+      await approveTermination(record.id, user?.name);
+      const emp = employees.find((e) => e.id === record.employeeId);
+      if (emp && emp.status !== "Inactive") {
+        updateEmployee({ ...emp, status: "Inactive" });
+      }
+      setMessage(`Termination for ${record.employeeName} approved.`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to approve termination.",
+      );
+    }
+  };
 
-    setShowConfirmation(false);
-
-    setMessage(
-        `${getEmployeeFullName(employee)} has been successfully terminated.`,
-    );
-    };
+  const handleRejectRecord = async (record: EmployeeTermination) => {
+    setError("");
+    setMessage("");
+    try {
+      await rejectTermination(
+        record.id,
+        "Rejected during review.",
+        user?.name,
+      );
+      setMessage(`Termination request for ${record.employeeName} rejected.`);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to reject termination.",
+      );
+    }
+  };
 
   return (
     <div className="min-h-full bg-[var(--color-bg)] text-[var(--color-text)]">
@@ -974,13 +1325,19 @@ export default function EmployeeTerminationPage() {
             </div>
 
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-xl font-semibold tracking-tight text-[var(--color-text)]">
                   Employee Termination
                 </h1>
 
                 <span className="rounded-full border border-[var(--color-border)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-[var(--color-text-muted)]">
                   Terminal Settlement
+                </span>
+
+                <span className="rounded-full bg-[var(--color-brand-soft)] px-2.5 py-0.5 text-[10px] font-semibold text-[var(--color-brand)]">
+                  {loadingBenefits
+                    ? "Syncing benefits..."
+                    : `${activeCatalogBenefits.length} Terminal Benefit Rule(s)`}
                 </span>
               </div>
             </div>
@@ -991,7 +1348,6 @@ export default function EmployeeTerminationPage() {
               <span className="text-xs text-[var(--color-text-muted)]">
                 Employee
               </span>
-
               <span className="text-sm font-semibold text-[var(--color-brand)]">
                 {selectedEmployee.employeeNumber}
               </span>
@@ -1006,11 +1362,7 @@ export default function EmployeeTerminationPage() {
               size={18}
               className="mt-0.5 shrink-0 text-[var(--color-danger)]"
             />
-
-            <p className="text-sm text-[var(--color-text)]">
-              {error}
-            </p>
-
+            <p className="text-sm text-[var(--color-text)]">{error}</p>
             <button
               type="button"
               onClick={() => setError("")}
@@ -1027,11 +1379,7 @@ export default function EmployeeTerminationPage() {
               size={18}
               className="mt-0.5 shrink-0 text-[var(--color-success)]"
             />
-
-            <p className="text-sm text-[var(--color-text)]">
-              {message}
-            </p>
-
+            <p className="text-sm text-[var(--color-text)]">{message}</p>
             <button
               type="button"
               onClick={() => setMessage("")}
@@ -1044,11 +1392,7 @@ export default function EmployeeTerminationPage() {
 
         {/* Employee Search */}
         <section className="overflow-visible rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
-          <SectionHeader
-            icon={<Search size={18} />}
-            title="Find Employee"
-            description=""
-          />
+          <SectionHeader icon={<Search size={18} />} title="Find Employee" />
 
           <div className="relative p-5">
             <div className="relative max-w-2xl">
@@ -1066,11 +1410,10 @@ export default function EmployeeTerminationPage() {
                   if (!event.target.value) {
                     setSelectedEmployeeId("");
                     setSettlement(EMPTY_SETTLEMENT);
+                    setBenefitDecisions({});
                   }
                 }}
-                onFocus={() =>
-                  setShowEmployeeList(true)
-                }
+                onFocus={() => setShowEmployeeList(true)}
                 placeholder="Search employee number, name, department, cost code..."
                 className="h-11 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-raised)] pl-10 pr-10 text-sm text-[var(--color-text)] outline-none placeholder:text-[var(--color-text-muted)] focus:border-[var(--color-brand)]"
               />
@@ -1091,9 +1434,7 @@ export default function EmployeeTerminationPage() {
                     type="button"
                     aria-label="Close employee results"
                     className="fixed inset-0 z-10 cursor-default"
-                    onClick={() =>
-                      setShowEmployeeList(false)
-                    }
+                    onClick={() => setShowEmployeeList(false)}
                   />
 
                   <div className="absolute left-0 right-0 top-[calc(100%+6px)] z-20 max-h-80 overflow-y-auto rounded-xl border border-[var(--color-border-strong)] bg-[var(--color-surface)] p-1 shadow-2xl">
@@ -1103,60 +1444,45 @@ export default function EmployeeTerminationPage() {
                           size={24}
                           className="mx-auto text-[var(--color-text-muted)]"
                         />
-
                         <p className="mt-2 text-sm text-[var(--color-text-secondary)]">
                           No active employees found.
                         </p>
                       </div>
                     ) : (
-                      filteredEmployees.map(
-                        (employee) => (
-                          <button
-                            key={employee.id}
-                            type="button"
-                            onClick={() =>
-                              selectEmployee(employee)
-                            }
-                            className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
-                          >
-                            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-xs font-semibold text-[var(--color-brand)]">
-                              {employee.name
-                                .charAt(0)
-                                .toUpperCase()}
-                              {employee.surname
-                                .charAt(0)
-                                .toUpperCase()}
-                            </div>
+                      filteredEmployees.map((employee) => (
+                        <button
+                          key={employee.id}
+                          type="button"
+                          onClick={() => void selectEmployee(employee)}
+                          className="flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left transition-colors hover:bg-[var(--color-surface-hover)]"
+                        >
+                          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[var(--color-brand-soft)] text-xs font-semibold text-[var(--color-brand)]">
+                            {employee.name.charAt(0).toUpperCase()}
+                            {employee.surname.charAt(0).toUpperCase()}
+                          </div>
 
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <p className="truncate text-sm font-medium text-[var(--color-text)]">
-                                  {getEmployeeFullName(
-                                    employee,
-                                  )}
-                                </p>
-
-                                <span className="text-xs text-[var(--color-brand)]">
-                                  {
-                                    employee.employeeNumber
-                                  }
-                                </span>
-                              </div>
-
-                              <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
-                                {employee.department} •{" "}
-                                {employee.jobTitle} •{" "}
-                                {employee.costCode}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <p className="truncate text-sm font-medium text-[var(--color-text)]">
+                                {getEmployeeFullName(employee)}
                               </p>
+                              <span className="text-xs text-[var(--color-brand)]">
+                                {employee.employeeNumber}
+                              </span>
                             </div>
 
-                            <ChevronDown
-                              size={15}
-                              className="-rotate-90 text-[var(--color-text-muted)]"
-                            />
-                          </button>
-                        ),
-                      )
+                            <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+                              {employee.department} • {employee.jobTitle} •{" "}
+                              {employee.costCode}
+                            </p>
+                          </div>
+
+                          <ChevronDown
+                            size={15}
+                            className="-rotate-90 text-[var(--color-text-muted)]"
+                          />
+                        </button>
+                      ))
                     )}
                   </div>
                 </>
@@ -1180,47 +1506,32 @@ export default function EmployeeTerminationPage() {
                   label="Payroll Number"
                   value={selectedEmployee.employeeNumber}
                 />
-
-                <ReadonlyField
-                  label="First Name"
-                  value={selectedEmployee.name}
-                />
-
+                <ReadonlyField label="First Name" value={selectedEmployee.name} />
                 <ReadonlyField
                   label="Last Name"
                   value={selectedEmployee.surname}
                 />
-
                 <ReadonlyField
                   label="Department"
                   value={selectedEmployee.department}
                 />
-
                 <ReadonlyField
                   label="Cost Code"
                   value={selectedEmployee.costCode}
                 />
-
                 <ReadonlyField
                   label="Job Title"
                   value={selectedEmployee.jobTitle}
                 />
-
                 <ReadonlyField
                   label="Employment Date"
-                  value={getEmploymentDate(
-                    selectedEmployee,
-                  )}
+                  value={getEmploymentDate(selectedEmployee)}
                   icon={<CalendarDays size={15} />}
                 />
-
                 <ReadonlyField
-                  label="Current Salary"
-                  value={formatCurrency(
-                    selectedEmployee.salary,
-                    currency,
-                  )}
-                  icon={<CircleDollarSign size={15} />}
+                  label="Completed Service"
+                  value={`${yearsOfService.toFixed(2)} years`}
+                  icon={<Clock3 size={15} />}
                 />
               </div>
             </section>
@@ -1235,19 +1546,13 @@ export default function EmployeeTerminationPage() {
 
               <div className="grid gap-4 p-5 md:grid-cols-3">
                 <div>
-                  <FieldLabel>Termination Date</FieldLabel>
+                  <FieldLabel required>Termination Date</FieldLabel>
 
                   <input
                     type="date"
                     value={terminationDate}
-                    min={getEmploymentDate(
-                      selectedEmployee,
-                    )}
-                    onChange={(event) =>
-                      setTerminationDate(
-                        event.target.value,
-                      )
-                    }
+                    min={getEmploymentDate(selectedEmployee)}
+                    onChange={(event) => setTerminationDate(event.target.value)}
                     className="h-10 w-full rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-raised)] px-3 text-sm text-[var(--color-text)] outline-none focus:border-[var(--color-brand)]"
                   />
                 </div>
@@ -1263,20 +1568,130 @@ export default function EmployeeTerminationPage() {
                 <SelectField
                   label="Pension Type"
                   value={settlement.pensionType}
-                  onChange={(value) =>
-                    updateSettlement(
-                      "pensionType",
-                      value,
-                    )
-                  }
-                  options={[
-                    "NSSF",
-                    "PSSSF",
-                    "Other",
-                  ]}
+                  onChange={(value) => updateSettlement("pensionType", value)}
+                  options={["NSSF", "PSSSF", "ZSSF", "Other"]}
                   placeholder="Select pension type"
                 />
               </div>
+            </section>
+
+            {/* Terminal Benefits from Dashboard System Administration */}
+            <section className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
+              <SectionHeader
+                icon={<Award size={18} />}
+                title="Terminal Benefits (System Administration)"
+                description="Active terminal benefits configured in Dashboard are calculated using each rule and added to the final settlement."
+                action={
+                  <button
+                    type="button"
+                    onClick={recalculateFromDashboardRules}
+                    disabled={benefitItems.length === 0}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-medium text-[var(--color-text-secondary)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text)] disabled:opacity-50"
+                  >
+                    <RefreshCw size={13} />
+                    Recalculate Rules
+                  </button>
+                }
+              />
+
+              {benefitItems.length === 0 ? (
+                <div className="px-5 py-8 text-center text-xs text-[var(--color-text-muted)]">
+                  No active Terminal Benefits configured in{" "}
+                  <strong className="text-[var(--color-text-secondary)]">
+                    Dashboard → System Administration → Terminal Benefits
+                  </strong>
+                  . Any benefits added there will appear here automatically.
+                </div>
+              ) : (
+                <div className="divide-y divide-[var(--color-border)]">
+                  {benefitItems.map((item) => (
+                    <div
+                      key={item.benefitId}
+                      className={`flex flex-col gap-3 px-5 py-4 sm:flex-row sm:items-center sm:justify-between ${
+                        !item.included ? "opacity-55" : ""
+                      }`}
+                    >
+                      <label className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
+                        <input
+                          type="checkbox"
+                          checked={item.included}
+                          onChange={() => toggleBenefitIncluded(item.benefitId)}
+                          className="mt-1 h-4 w-4 shrink-0 accent-[var(--color-brand)]"
+                        />
+
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-medium text-[var(--color-text)]">
+                              {item.name}
+                            </span>
+
+                            <span className="rounded bg-[var(--color-surface-raised)] px-2 py-0.5 text-[10px] font-medium text-[var(--color-text-secondary)]">
+                              {formatBenefitMethodBadge(
+                                item.calculationMethod,
+                                item.defaultValue,
+                                currency,
+                              )}
+                            </span>
+
+                            <span
+                              className={`rounded px-2 py-0.5 text-[10px] font-medium ${
+                                item.taxable
+                                  ? "bg-[var(--color-brand-soft)] text-[var(--color-brand)]"
+                                  : "bg-[var(--color-surface-raised)] text-[var(--color-text-muted)]"
+                              }`}
+                            >
+                              {item.taxable ? "Taxable" : "Non-Taxable"}
+                            </span>
+
+                            {item.pensionable && (
+                              <span className="rounded bg-[var(--color-info)]/15 px-2 py-0.5 text-[10px] font-medium text-[var(--color-info)]">
+                                Pensionable
+                              </span>
+                            )}
+                          </div>
+
+                          {item.description && (
+                            <p className="mt-0.5 text-xs text-[var(--color-text-muted)]">
+                              {item.description}
+                            </p>
+                          )}
+                        </div>
+                      </label>
+
+                      <div className="w-full sm:w-56">
+                        <div className="flex overflow-hidden rounded-lg border border-[var(--color-border)] bg-[var(--color-surface-raised)] focus-within:border-[var(--color-brand)]">
+                          <span className="flex items-center border-r border-[var(--color-border)] px-3 text-xs text-[var(--color-text-muted)]">
+                            {currency}
+                          </span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            disabled={!item.included}
+                            value={item.amount}
+                            onChange={(event) =>
+                              updateBenefitAmount(
+                                item.benefitId,
+                                Number(event.target.value) || 0,
+                              )
+                            }
+                            className="h-10 min-w-0 flex-1 bg-transparent px-3 text-sm text-[var(--color-text)] outline-none disabled:cursor-not-allowed"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+
+                  <div className="flex items-center justify-between bg-[var(--color-surface-raised)] px-5 py-3 text-sm">
+                    <span className="font-medium text-[var(--color-text-secondary)]">
+                      Total Terminal Benefits ({includedBenefits.length} included)
+                    </span>
+                    <span className="font-semibold text-[var(--color-brand)]">
+                      {formatCurrency(terminalBenefitsTotal, currency)}
+                    </span>
+                  </div>
+                </div>
+              )}
             </section>
 
             {/* Settlement */}
@@ -1286,207 +1701,122 @@ export default function EmployeeTerminationPage() {
                 <SectionHeader
                   icon={<WalletCards size={18} />}
                   title="Terminal Earnings"
-                  description="Payments included in the employee's final settlement."
+                  description="Salary, notice, leave, overtime, and allowances in final settlement."
                 />
 
                 <div className="grid gap-4 p-5 sm:grid-cols-2">
                   <NumberField
                     label="Basic Pay"
                     value={settlement.basicPay}
-                    onChange={(value) =>
-                      updateSettlement(
-                        "basicPay",
-                        value,
-                      )
-                    }
+                    onChange={(value) => updateSettlement("basicPay", value)}
                     prefix={currency}
                   />
-
                   <NumberField
                     label="1 Month Notice Payment"
                     value={settlement.noticePayment}
-                    onChange={(value) =>
-                      updateSettlement(
-                        "noticePayment",
-                        value,
-                      )
-                    }
+                    onChange={(value) => updateSettlement("noticePayment", value)}
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Normal OT Hours"
                     value={settlement.normalOtHours}
-                    onChange={(value) =>
-                      updateSettlement(
-                        "normalOtHours",
-                        value,
-                      )
-                    }
+                    onChange={(value) => updateSettlement("normalOtHours", value)}
                     step="0.5"
                   />
-
                   <NumberField
                     label="Normal OT Amount"
                     value={settlement.normalOtAmount}
                     onChange={(value) =>
-                      updateSettlement(
-                        "normalOtAmount",
-                        value,
-                      )
+                      updateSettlement("normalOtAmount", value)
                     }
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Sundays / Public Holiday OT Hours"
-                    value={
-                      settlement.sundayPublicOtHours
-                    }
+                    value={settlement.sundayPublicOtHours}
                     onChange={(value) =>
-                      updateSettlement(
-                        "sundayPublicOtHours",
-                        value,
-                      )
+                      updateSettlement("sundayPublicOtHours", value)
                     }
                     step="0.5"
                   />
-
                   <NumberField
                     label="Public OT Amount"
                     value={settlement.sundayPublicOtAmount}
                     onChange={(value) =>
-                      updateSettlement(
-                        "sundayPublicOtAmount",
-                        value,
-                      )
+                      updateSettlement("sundayPublicOtAmount", value)
                     }
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Outstanding Leave Days"
-                    value={
-                      settlement.outstandingLeaveDays
-                    }
+                    value={settlement.outstandingLeaveDays}
                     onChange={(value) =>
-                      updateSettlement(
-                        "outstandingLeaveDays",
-                        value,
-                      )
+                      updateSettlement("outstandingLeaveDays", value)
                     }
                     step="0.5"
                   />
-
                   <NumberField
                     label="Leave Pay"
                     value={settlement.leavePay}
-                    onChange={(value) =>
-                      updateSettlement(
-                        "leavePay",
-                        value,
-                      )
-                    }
+                    onChange={(value) => updateSettlement("leavePay", value)}
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Leave Allowance"
                     value={settlement.leaveAllowance}
                     onChange={(value) =>
-                      updateSettlement(
-                        "leaveAllowance",
-                        value,
-                      )
+                      updateSettlement("leaveAllowance", value)
                     }
                     prefix={currency}
                   />
-
                   <NumberField
                     label="House Allowance"
                     value={settlement.houseAllowance}
                     onChange={(value) =>
-                      updateSettlement(
-                        "houseAllowance",
-                        value,
-                      )
+                      updateSettlement("houseAllowance", value)
                     }
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Responsibility Allowance"
-                    value={
-                      settlement.responsibilityAllowance
-                    }
+                    value={settlement.responsibilityAllowance}
                     onChange={(value) =>
-                      updateSettlement(
-                        "responsibilityAllowance",
-                        value,
-                      )
+                      updateSettlement("responsibilityAllowance", value)
                     }
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Utility Allowance"
                     value={settlement.utilityAllowance}
                     onChange={(value) =>
-                      updateSettlement(
-                        "utilityAllowance",
-                        value,
-                      )
+                      updateSettlement("utilityAllowance", value)
                     }
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Other Non-Taxable Payment"
-                    value={
-                      settlement.otherNonTaxableAllowance
-                    }
+                    value={settlement.otherNonTaxableAllowance}
                     onChange={(value) =>
-                      updateSettlement(
-                        "otherNonTaxableAllowance",
-                        value,
-                      )
+                      updateSettlement("otherNonTaxableAllowance", value)
                     }
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Arrears"
                     value={settlement.arrears}
-                    onChange={(value) =>
-                      updateSettlement(
-                        "arrears",
-                        value,
-                      )
-                    }
+                    onChange={(value) => updateSettlement("arrears", value)}
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Bonus"
                     value={settlement.bonus}
-                    onChange={(value) =>
-                      updateSettlement(
-                        "bonus",
-                        value,
-                      )
-                    }
+                    onChange={(value) => updateSettlement("bonus", value)}
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Exchange Rate"
                     value={settlement.exchangeRate}
-                    onChange={(value) =>
-                      updateSettlement(
-                        "exchangeRate",
-                        value,
-                      )
-                    }
+                    onChange={(value) => updateSettlement("exchangeRate", value)}
                   />
                 </div>
               </section>
@@ -1496,66 +1826,53 @@ export default function EmployeeTerminationPage() {
                 <SectionHeader
                   icon={<Landmark size={18} />}
                   title="Terminal Deductions"
-                  description="Deductions applied to the employee's final settlement."
+                  description="Statutory and outstanding balance deductions."
+                  action={
+                    <button
+                      type="button"
+                      onClick={autoCalculateStatutoryDeductions}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--color-border-strong)] px-3 text-xs font-medium text-[var(--color-brand)] transition-colors hover:bg-[var(--color-brand-soft)]"
+                    >
+                      <Calculator size={13} />
+                      Calculate Pension &amp; PAYE
+                    </button>
+                  }
                 />
 
                 <div className="grid gap-4 p-5 sm:grid-cols-2">
                   <NumberField
                     label="Pension"
                     value={settlement.pension}
-                    onChange={(value) =>
-                      updateSettlement(
-                        "pension",
-                        value,
-                      )
-                    }
+                    onChange={(value) => updateSettlement("pension", value)}
                     prefix={currency}
                   />
-
                   <NumberField
                     label="PAYE"
                     value={settlement.paye}
-                    onChange={(value) =>
-                      updateSettlement(
-                        "paye",
-                        value,
-                      )
-                    }
+                    onChange={(value) => updateSettlement("paye", value)}
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Salary Advance"
                     value={settlement.salaryAdvance}
                     onChange={(value) =>
-                      updateSettlement(
-                        "salaryAdvance",
-                        value,
-                      )
+                      updateSettlement("salaryAdvance", value)
                     }
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Outstanding Loans"
                     value={settlement.outstandingLoans}
                     onChange={(value) =>
-                      updateSettlement(
-                        "outstandingLoans",
-                        value,
-                      )
+                      updateSettlement("outstandingLoans", value)
                     }
                     prefix={currency}
                   />
-
                   <NumberField
                     label="Any Other Deduction"
                     value={settlement.otherDeduction}
                     onChange={(value) =>
-                      updateSettlement(
-                        "otherDeduction",
-                        value,
-                      )
+                      updateSettlement("otherDeduction", value)
                     }
                     prefix={currency}
                   />
@@ -1569,10 +1886,7 @@ export default function EmployeeTerminationPage() {
                     </span>
 
                     <span className="text-base font-semibold text-[var(--color-danger)]">
-                      {formatCurrency(
-                        totalDeduction,
-                        currency,
-                      )}
+                      {formatCurrency(totalDeduction, currency)}
                     </span>
                   </div>
                 </div>
@@ -1584,40 +1898,29 @@ export default function EmployeeTerminationPage() {
               <SectionHeader
                 icon={<CircleDollarSign size={18} />}
                 title="Final Settlement"
-                description="Summary of the employee's terminal benefit calculation."
+                description="Combined summary of salary earnings, Dashboard terminal benefits, and deductions."
               />
 
-              <div className="grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="grid gap-3 p-5 sm:grid-cols-2 xl:grid-cols-5">
+                <SummaryMetric
+                  label="Terminal Benefits"
+                  value={formatCurrency(terminalBenefitsTotal, currency)}
+                />
                 <SummaryMetric
                   label="Gross Pay"
-                  value={formatCurrency(
-                    grossPay,
-                    currency,
-                  )}
+                  value={formatCurrency(grossPay, currency)}
                 />
-
                 <SummaryMetric
                   label="Taxable Gross"
-                  value={formatCurrency(
-                    taxableGross,
-                    currency,
-                  )}
+                  value={formatCurrency(taxableGross, currency)}
                 />
-
                 <SummaryMetric
                   label="Total Deduction"
-                  value={formatCurrency(
-                    totalDeduction,
-                    currency,
-                  )}
+                  value={formatCurrency(totalDeduction, currency)}
                 />
-
                 <SummaryMetric
                   label="Take Home"
-                  value={formatCurrency(
-                    takeHome,
-                    currency,
-                  )}
+                  value={formatCurrency(takeHome, currency)}
                   emphasis
                 />
               </div>
@@ -1626,17 +1929,14 @@ export default function EmployeeTerminationPage() {
                 <div className="flex flex-col gap-2 text-xs text-[var(--color-text-muted)] sm:flex-row sm:items-center sm:justify-between">
                   <span>
                     {selectedEmployee.employeeNumber} •{" "}
-                    {getEmployeeFullName(
-                      selectedEmployee,
-                    )}
+                    {getEmployeeFullName(selectedEmployee)}
                   </span>
 
                   <span className="flex items-center gap-1.5">
                     <Clock3 size={13} />
-                    Settlement prepared{" "}
-                    {new Date().toLocaleDateString(
-                      "en-TZ",
-                    )}
+                    {canApproveTermination
+                      ? "Direct termination completion enabled"
+                      : "Submission will route to Termination Approver"}
                   </span>
                 </div>
               </div>
@@ -1668,14 +1968,16 @@ export default function EmployeeTerminationPage() {
                   className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-[var(--color-brand)] px-5 text-sm font-semibold text-black transition-colors hover:bg-[var(--color-brand-hover)]"
                 >
                   <CheckCircle2 size={16} />
-                  Perform Termination
+                  {canApproveTermination
+                    ? "Perform Termination"
+                    : "Submit Termination for Approval"}
                 </button>
               </div>
             </div>
           </>
         ) : (
           /* Empty state */
-          <section className="rounded-xl border border-dashed border-[var(--color-border-strong)] bg-[var(--color-surface)] px-6 py-20 text-center">
+          <section className="rounded-xl border border-dashed border-[var(--color-border-strong)] bg-[var(--color-surface)] px-6 py-16 text-center">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-[var(--color-brand-soft)] text-[var(--color-brand)]">
               <UserRound size={25} />
             </div>
@@ -1685,11 +1987,139 @@ export default function EmployeeTerminationPage() {
             </h2>
 
             <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-[var(--color-text-secondary)]">
-              Search for an active employee above. Once
-              selected, their employee information will be
-              loaded and you can prepare the final
-              termination settlement.
+              Search for an active employee above. Configured terminal benefits
+              from System Administration, outstanding loans/advances, and final
+              pay fields will load automatically.
             </p>
+          </section>
+        )}
+
+        {/* Saved & Pending Terminations History */}
+        {terminations.length > 0 && (
+          <section className="overflow-hidden rounded-xl border border-[var(--color-border)] bg-[var(--color-surface)]">
+            <SectionHeader
+              icon={<FileText size={18} />}
+              title="Termination Register & Approvals"
+              description={`${terminations.length} recorded termination settlement(s)`}
+            />
+
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[780px] text-left text-xs">
+                <thead className="border-b border-[var(--color-border)] bg-[var(--color-surface-raised)] text-[var(--color-text-muted)]">
+                  <tr>
+                    <th className="px-4 py-3 font-medium">Employee</th>
+                    <th className="px-4 py-3 font-medium">Date &amp; Reason</th>
+                    <th className="px-4 py-3 font-medium text-right">
+                      Terminal Benefits
+                    </th>
+                    <th className="px-4 py-3 font-medium text-right">
+                      Take Home
+                    </th>
+                    <th className="px-4 py-3 font-medium">Status</th>
+                    <th className="px-4 py-3 text-right font-medium">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--color-border)]">
+                  {terminations.map((record) => {
+                    const benefitsSum =
+                      record.settlement.terminalBenefitsTotal ?? 0;
+                    const status = record.status ?? "Completed";
+
+                    return (
+                      <tr
+                        key={record.id}
+                        className="hover:bg-[var(--color-surface-hover)]/50"
+                      >
+                        <td className="px-4 py-3">
+                          <div className="font-semibold text-[var(--color-text)]">
+                            {record.employeeName}
+                          </div>
+                          <div className="text-[11px] text-[var(--color-text-muted)]">
+                            {record.employeeNumber} • {record.department}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="text-[var(--color-text)]">
+                            {record.terminationDate}
+                          </div>
+                          <div className="text-[11px] text-[var(--color-text-muted)]">
+                            {record.reason}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 text-right font-medium text-[var(--color-text)]">
+                          {formatCurrency(benefitsSum)}
+                        </td>
+                        <td className="px-4 py-3 text-right font-semibold text-[var(--color-brand)]">
+                          {formatCurrency(record.settlement.takeHome)}
+                        </td>
+                        <td className="px-4 py-3">
+                          <span
+                            className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                              status === "Completed" || status === "Approved"
+                                ? "bg-[var(--color-success-soft)] text-[var(--color-success)]"
+                                : status === "Pending Approval"
+                                  ? "bg-[var(--color-warning-soft)] text-[var(--color-warning)]"
+                                  : "bg-[var(--color-danger)]/15 text-[var(--color-danger)]"
+                            }`}
+                          >
+                            {status}
+                          </span>
+                        </td>
+                        <td className="px-4 py-3">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setHistorySlip(record)}
+                              className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--color-border-strong)] px-2 text-[11px] font-medium text-[var(--color-text-secondary)] hover:text-[var(--color-text)]"
+                            >
+                              <FileText size={12} />
+                              Slip
+                            </button>
+
+                            {status === "Pending Approval" &&
+                              canApproveTermination && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleApproveRecord(record)
+                                    }
+                                    className="inline-flex h-7 items-center gap-1 rounded-md bg-[var(--color-brand)] px-2 text-[11px] font-semibold text-black hover:bg-[var(--color-brand-hover)]"
+                                  >
+                                    <CheckCircle2 size={12} />
+                                    Approve
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleRejectRecord(record)
+                                    }
+                                    className="inline-flex h-7 items-center gap-1 rounded-md border border-[var(--color-danger)]/40 px-2 text-[11px] font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger)]/10"
+                                  >
+                                    <XCircle size={12} />
+                                    Reject
+                                  </button>
+                                </>
+                              )}
+
+                            {canApproveTermination && (
+                              <button
+                                type="button"
+                                onClick={() => void deleteTermination(record.id)}
+                                title="Delete record"
+                                className="flex h-7 w-7 items-center justify-center rounded-md text-[var(--color-text-muted)] hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger)]"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
           </section>
         )}
       </div>
@@ -1713,12 +2143,15 @@ export default function EmployeeTerminationPage() {
 
                 <div>
                   <h2 className="text-base font-semibold text-[var(--color-text)]">
-                    Confirm Termination
+                    {canApproveTermination
+                      ? "Confirm Termination"
+                      : "Submit Termination Settlement"}
                   </h2>
 
                   <p className="mt-1 text-sm text-[var(--color-text-secondary)]">
-                    This action will mark the employee as
-                    inactive.
+                    {canApproveTermination
+                      ? "This action will finalize the settlement and mark the employee as inactive."
+                      : "This will submit the settlement to an authorized Termination Approver."}
                   </p>
                 </div>
               </div>
@@ -1731,9 +2164,7 @@ export default function EmployeeTerminationPage() {
                 </p>
 
                 <p className="mt-1 font-medium text-[var(--color-text)]">
-                  {getEmployeeFullName(
-                    selectedEmployee,
-                  )}
+                  {getEmployeeFullName(selectedEmployee)}
                 </p>
 
                 <p className="mt-1 text-xs text-[var(--color-text-secondary)]">
@@ -1742,12 +2173,11 @@ export default function EmployeeTerminationPage() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-3 gap-3">
                 <div>
                   <p className="text-xs text-[var(--color-text-muted)]">
                     Termination Date
                   </p>
-
                   <p className="mt-1 text-sm font-medium text-[var(--color-text)]">
                     {terminationDate}
                   </p>
@@ -1755,24 +2185,28 @@ export default function EmployeeTerminationPage() {
 
                 <div>
                   <p className="text-xs text-[var(--color-text-muted)]">
+                    Terminal Benefits
+                  </p>
+                  <p className="mt-1 text-sm font-medium text-[var(--color-text)]">
+                    {formatCurrency(terminalBenefitsTotal, currency)}
+                  </p>
+                </div>
+
+                <div>
+                  <p className="text-xs text-[var(--color-text-muted)]">
                     Take Home
                   </p>
-
                   <p className="mt-1 text-sm font-semibold text-[var(--color-brand)]">
-                    {formatCurrency(
-                      takeHome,
-                      currency,
-                    )}
+                    {formatCurrency(takeHome, currency)}
                   </p>
                 </div>
               </div>
 
               <div className="rounded-lg border border-[var(--color-warning)]/20 bg-[var(--color-warning)]/5 p-3">
                 <p className="text-xs leading-5 text-[var(--color-text-secondary)]">
-                  The employee will remain in the system
-                  for historical and reporting purposes,
-                  but their status will change from Active
-                  to Inactive.
+                  {canApproveTermination
+                    ? "The employee will remain in the system for historical and reporting purposes, but their status will change from Active to Inactive."
+                    : "The employee remains Active until an authorized Approving Manager approves this termination."}
                 </p>
               </div>
             </div>
@@ -1780,21 +2214,25 @@ export default function EmployeeTerminationPage() {
             <div className="flex justify-end gap-2 border-t border-[var(--color-border)] p-4">
               <button
                 type="button"
-                onClick={() =>
-                  setShowConfirmation(false)
-                }
-                className="h-10 rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]"
+                disabled={submitting}
+                onClick={() => setShowConfirmation(false)}
+                className="h-10 rounded-lg border border-[var(--color-border-strong)] px-4 text-sm font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] disabled:opacity-50"
               >
                 Cancel
               </button>
 
               <button
                 type="button"
-                onClick={confirmTermination}
-                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--color-brand)] px-5 text-sm font-semibold text-black hover:bg-[var(--color-brand-hover)]"
+                disabled={submitting}
+                onClick={() => void confirmTermination()}
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-[var(--color-brand)] px-5 text-sm font-semibold text-black hover:bg-[var(--color-brand-hover)] disabled:opacity-50"
               >
                 <CheckCircle2 size={16} />
-                Confirm Termination
+                {submitting
+                  ? "Saving..."
+                  : canApproveTermination
+                    ? "Confirm Termination"
+                    : "Submit for Approval"}
               </button>
             </div>
           </div>
@@ -1804,12 +2242,32 @@ export default function EmployeeTerminationPage() {
       {/* Preview Modal */}
       {showPreview && selectedEmployee && (
         <TerminalSlipModal
-          employee={selectedEmployee}
+          employeeNumber={selectedEmployee.employeeNumber}
+          employeeName={getEmployeeFullName(selectedEmployee)}
+          department={selectedEmployee.department}
           terminationDate={terminationDate}
+          yearsOfService={yearsOfService}
           reason={reason}
           settlement={settlement}
+          terminalBenefits={benefitItems}
           currency={currency}
           onClose={() => setShowPreview(false)}
+        />
+      )}
+
+      {/* Saved History Slip Modal */}
+      {historySlip && (
+        <TerminalSlipModal
+          employeeNumber={historySlip.employeeNumber}
+          employeeName={historySlip.employeeName}
+          department={historySlip.department}
+          terminationDate={historySlip.terminationDate}
+          yearsOfService={historySlip.yearsOfService ?? 0}
+          reason={historySlip.reason}
+          settlement={historySlip.settlement}
+          terminalBenefits={historySlip.settlement.terminalBenefits ?? []}
+          currency="TZS"
+          onClose={() => setHistorySlip(null)}
         />
       )}
     </div>

@@ -18,11 +18,71 @@ import {
   type TerminalBenefit,
   type TerminalBenefitInput,
 } from "../../hooks/useTerminalBenefits";
+import type { TerminalBenefitCalculationMethod } from "../../types/termination";
+
+const CALCULATION_METHOD_OPTIONS: {
+  value: TerminalBenefitCalculationMethod;
+  label: string;
+  hint: string;
+  valueLabel: string;
+}[] = [
+  {
+    value: "manual",
+    label: "Manual Entry",
+    hint: "Amount entered or adjusted per termination case (optional default below).",
+    valueLabel: "Default Amount (TZS)",
+  },
+  {
+    value: "fixed",
+    label: "Fixed Amount",
+    hint: "Applies a standard fixed payout amount to each termination.",
+    valueLabel: "Fixed Amount (TZS)",
+  },
+  {
+    value: "percent_basic",
+    label: "% of Basic Salary",
+    hint: "Automatically calculates as a percentage of the employee's Basic Pay.",
+    valueLabel: "Percentage (%)",
+  },
+  {
+    value: "days_basic",
+    label: "Days of Basic Salary",
+    hint: "Calculates based on (Basic Pay / 26 working days) × configured days.",
+    valueLabel: "Number of Days",
+  },
+  {
+    value: "years_of_service",
+    label: "Per Year of Service",
+    hint: "Multiplies configured rate per year by completed years of service.",
+    valueLabel: "Amount per Year (TZS)",
+  },
+];
+
+function formatRuleSummary(benefit: TerminalBenefit): string {
+  switch (benefit.calculationMethod) {
+    case "fixed":
+      return `Fixed ${Number(benefit.defaultValue || 0).toLocaleString()}`;
+    case "percent_basic":
+      return `${benefit.defaultValue}% of Basic`;
+    case "days_basic":
+      return `${benefit.defaultValue} days basic`;
+    case "years_of_service":
+      return `${Number(benefit.defaultValue || 0).toLocaleString()} / yr of service`;
+    default:
+      return benefit.defaultValue > 0
+        ? `Manual (default ${Number(benefit.defaultValue).toLocaleString()})`
+        : "Manual";
+  }
+}
 
 const emptyForm: TerminalBenefitInput = {
   picklistItemId: null,
   name: "",
   description: "",
+  calculationMethod: "manual",
+  defaultValue: 0,
+  taxable: true,
+  pensionable: false,
   active: true,
 };
 
@@ -71,6 +131,9 @@ export function TerminalBenefitsModal({ onClose }: TerminalBenefitsModalProps) {
   );
 
   const activeCount = benefits.filter((benefit) => benefit.active).length;
+  const methodMeta =
+    CALCULATION_METHOD_OPTIONS.find((m) => m.value === form.calculationMethod) ??
+    CALCULATION_METHOD_OPTIONS[0];
 
   const closeForm = () => {
     setEditing(null);
@@ -83,10 +146,10 @@ export function TerminalBenefitsModal({ onClose }: TerminalBenefitsModalProps) {
     if (first) {
       setSourceMode("picklist");
       setForm({
+        ...emptyForm,
         picklistItemId: first.id,
         name: first.name,
         description: first.description,
-        active: true,
       });
     } else {
       setSourceMode("custom");
@@ -103,6 +166,10 @@ export function TerminalBenefitsModal({ onClose }: TerminalBenefitsModalProps) {
       picklistItemId: benefit.picklistItemId,
       name: benefit.name,
       description: benefit.description,
+      calculationMethod: benefit.calculationMethod,
+      defaultValue: benefit.defaultValue,
+      taxable: benefit.taxable,
+      pensionable: benefit.pensionable,
       active: benefit.active,
     });
     setError("");
@@ -130,7 +197,6 @@ export function TerminalBenefitsModal({ onClose }: TerminalBenefitsModalProps) {
           name: picked.name,
         };
       } else if (!editingItem) {
-        // When adding a custom terminal benefit, also register it in the generalized picklist
         const existingPicklist = picklist.find(
           (i) => i.name.toLowerCase() === form.name.trim().toLowerCase(),
         );
@@ -198,7 +264,7 @@ export function TerminalBenefitsModal({ onClose }: TerminalBenefitsModalProps) {
         <div>
           <div className="flex flex-wrap items-center justify-between gap-3">
             <p className="text-xs text-[var(--color-text-muted)]">
-              Defined from the Payment Variables picklist.
+              Active benefits here are automatically pulled into Employee Terminations.
             </p>
             <Button onClick={openCreate}>
               <Plus size={16} />
@@ -221,7 +287,7 @@ export function TerminalBenefitsModal({ onClose }: TerminalBenefitsModalProps) {
               {benefits.map((benefit) => (
                 <li
                   key={benefit.id}
-                  className="flex flex-wrap items-center gap-x-6 gap-y-2 py-3"
+                  className="flex flex-wrap items-center gap-x-5 gap-y-2 py-3"
                 >
                   <div className="min-w-0 flex-1 basis-56">
                     <p
@@ -239,6 +305,26 @@ export function TerminalBenefitsModal({ onClose }: TerminalBenefitsModalProps) {
                         {benefit.description}
                       </p>
                     )}
+
+                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[10px]">
+                      <span className="rounded bg-[var(--color-surface-raised)] px-2 py-0.5 font-medium text-[var(--color-text-secondary)]">
+                        {formatRuleSummary(benefit)}
+                      </span>
+                      <span
+                        className={`rounded px-2 py-0.5 font-medium ${
+                          benefit.taxable
+                            ? "bg-[var(--color-brand-soft)] text-[var(--color-brand)]"
+                            : "bg-[var(--color-surface-raised)] text-[var(--color-text-muted)]"
+                        }`}
+                      >
+                        {benefit.taxable ? "Taxable" : "Non-Taxable"}
+                      </span>
+                      {benefit.pensionable && (
+                        <span className="rounded bg-[var(--color-info)]/15 px-2 py-0.5 font-medium text-[var(--color-info)]">
+                          Pensionable
+                        </span>
+                      )}
+                    </div>
                   </div>
 
                   <ActiveT
@@ -357,10 +443,97 @@ export function TerminalBenefitsModal({ onClose }: TerminalBenefitsModalProps) {
                     name: event.target.value,
                   }))
                 }
-                placeholder="Payment in lieu of notice"
+                placeholder="Severance Pay"
               />
             </Field>
           )}
+
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Calculation Formula" hint={methodMeta.hint}>
+              <select
+                disabled={saving}
+                value={form.calculationMethod}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    calculationMethod: event.target
+                      .value as TerminalBenefitCalculationMethod,
+                  }))
+                }
+                className={inputClass}
+              >
+                {CALCULATION_METHOD_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
+
+            <Field label={methodMeta.valueLabel}>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                disabled={saving}
+                value={form.defaultValue}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    defaultValue: Number(event.target.value) || 0,
+                  }))
+                }
+              />
+            </Field>
+          </div>
+
+          <div className="grid gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-3.5 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+              <input
+                type="checkbox"
+                checked={form.taxable}
+                disabled={saving}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    taxable: event.target.checked,
+                  }))
+                }
+                className="mt-0.5 h-4 w-4 accent-[var(--color-brand)]"
+              />
+              <span>
+                <span className="block font-medium text-[var(--color-text)]">
+                  Taxable (PAYE)
+                </span>
+                <span className="text-[11px] text-[var(--color-text-muted)]">
+                  Include this benefit in Taxable Gross during final settlement.
+                </span>
+              </span>
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-2.5 text-xs">
+              <input
+                type="checkbox"
+                checked={form.pensionable}
+                disabled={saving}
+                onChange={(event) =>
+                  setForm((current) => ({
+                    ...current,
+                    pensionable: event.target.checked,
+                  }))
+                }
+                className="mt-0.5 h-4 w-4 accent-[var(--color-brand)]"
+              />
+              <span>
+                <span className="block font-medium text-[var(--color-text)]">
+                  Pensionable
+                </span>
+                <span className="text-[11px] text-[var(--color-text-muted)]">
+                  Include this benefit in the statutory pension calculation base.
+                </span>
+              </span>
+            </label>
+          </div>
 
           <Field label="Description">
             <textarea
@@ -382,7 +555,7 @@ export function TerminalBenefitsModal({ onClose }: TerminalBenefitsModalProps) {
             onChange={(active) =>
               setForm((current) => ({ ...current, active }))
             }
-            hint="Inactive benefits can't be chosen when processing a termination."
+            hint="Inactive benefits won't appear when processing a termination."
           />
 
           <FormError message={error} />

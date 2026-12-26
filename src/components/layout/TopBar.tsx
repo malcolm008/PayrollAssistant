@@ -9,6 +9,7 @@ import {
   Download,
   FileBarChart2,
   LogOut,
+  Menu,
   RefreshCw,
   Settings,
   ShieldAlert,
@@ -36,9 +37,10 @@ import { LiveNotificationToast } from "./LiveNotificationToast";
 
 interface TopBarProps {
   sidebarCollapsed: boolean;
+  onOpenMobileMenu?: () => void;
 }
 
-export function TopBar({ sidebarCollapsed }: TopBarProps) {
+export function TopBar({ sidebarCollapsed, onOpenMobileMenu }: TopBarProps) {
   const { user, company, logout } = useAuth();
   const navigate = useNavigate();
   const {
@@ -120,8 +122,20 @@ export function TopBar({ sidebarCollapsed }: TopBarProps) {
       }`}
     >
       <div className="flex h-full items-center justify-between px-4 md:px-8">
-        {/* Search */}
-        <GlobalSearch />
+        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          {onOpenMobileMenu && (
+            <button
+              type="button"
+              onClick={onOpenMobileMenu}
+              aria-label="Open navigation menu"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-secondary)] transition-colors hover:border-[var(--color-brand)] hover:text-[var(--color-brand)] md:hidden"
+            >
+              <Menu size={19} />
+            </button>
+          )}
+          {/* Search */}
+          <GlobalSearch />
+        </div>
 
         {/* Right side */}
         <div className="ml-3 flex items-center gap-2 md:ml-6 md:gap-3">
@@ -531,13 +545,6 @@ function ActivityNotificationRow({
   item: SystemNotificationRecord;
   onSelect: () => void;
 }) {
-  const badgeTone =
-    item.severity === "success"
-      ? "bg-[var(--color-success-soft)] text-[var(--color-success)]"
-      : item.severity === "warning" || item.severity === "action"
-        ? "bg-[var(--color-warning-soft)] text-[var(--color-warning)]"
-        : "bg-[var(--color-brand-soft)] text-[var(--color-brand)]";
-
   return (
     <button
       type="button"

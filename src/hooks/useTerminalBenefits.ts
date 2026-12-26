@@ -73,10 +73,14 @@ export function useTerminalBenefits() {
       if (duplicate) throw new Error(`"${name}" already exists.`);
 
       return {
-        picklistItemId: input.picklistItemId ?? null,
+        picklistItemId:    input.picklistItemId ?? null,
         name,
-        description: input.description.trim(),
-        active: input.active,
+        description:       input.description.trim(),
+        calculationMethod: input.calculationMethod ?? "manual",
+        defaultValue:      Number(input.defaultValue || 0),
+        taxable:           input.taxable ?? true,
+        pensionable:       input.pensionable ?? false,
+        active:            input.active,
       };
     },
     [activeList],

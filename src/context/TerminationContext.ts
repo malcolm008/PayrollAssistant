@@ -3,13 +3,29 @@ import { createContext } from "react";
 import type { EmployeeTermination } from "../types/termination";
 
 export interface TerminationContextValue {
-    terminations: EmployeeTermination[];
+  terminations: EmployeeTermination[];
+  loading: boolean;
 
-    addTermination: ( termination: EmployeeTermination ) => void;
+  addTermination: (
+    termination: EmployeeTermination,
+  ) => Promise<EmployeeTermination>;
 
-    getTermination: ( employeeId: string ) => EmployeeTermination | undefined;
+  approveTermination: (
+    terminationId: string,
+    approverName?: string,
+  ) => Promise<EmployeeTermination>;
 
-    deleteTermination: ( terminationId: string ) => void;
+  rejectTermination: (
+    terminationId: string,
+    reason?: string,
+    approverName?: string,
+  ) => Promise<EmployeeTermination>;
+
+  getTermination: (employeeId: string) => EmployeeTermination | undefined;
+
+  deleteTermination: (terminationId: string) => Promise<void>;
 }
 
-export const TerminationContext = createContext<TerminationContextValue | undefined>(undefined);
+export const TerminationContext = createContext<
+  TerminationContextValue | undefined
+>(undefined);

@@ -1,57 +1,94 @@
+export type TerminalBenefitCalculationMethod =
+  | "manual"
+  | "fixed"
+  | "percent_basic"
+  | "days_basic"
+  | "years_of_service";
+
+export interface TerminalBenefitSettlementItem {
+  benefitId: string;
+  picklistItemId: string | null;
+  name: string;
+  description: string;
+  calculationMethod: TerminalBenefitCalculationMethod;
+  defaultValue: number;
+  taxable: boolean;
+  pensionable: boolean;
+  included: boolean;
+  amount: number;
+}
+
+export type TerminationStatus =
+  | "Pending Approval"
+  | "Approved"
+  | "Completed"
+  | "Rejected";
+
 export interface TerminationSettlement {
-    noticePayment: number;
+  noticePayment: number;
 
-    normalOtHours: number;
-    normalOtAmount: number;
+  normalOtHours: number;
+  normalOtAmount: number;
 
-    sundayPublicOtHours: number;
-    sundayPublicOtAmount: number;
+  sundayPublicOtHours: number;
+  sundayPublicOtAmount: number;
 
-    outstandingLeaveDays: number;
-    leavePay: number;
-    leaveAllowance: number;
+  outstandingLeaveDays: number;
+  leavePay: number;
+  leaveAllowance: number;
 
-    basicPay: number;
-    houseAllowance: number;
-    responsibilityAllowance: number;
-    utilityAllowance: number;
+  basicPay: number;
+  houseAllowance: number;
+  responsibilityAllowance: number;
+  utilityAllowance: number;
 
-    otherNonTaxableAllowance: number;
-    arrears: number;
-    bonus: number;
+  otherNonTaxableAllowance: number;
+  arrears: number;
+  bonus: number;
 
-    grossPay: number;
-    taxableGross: number;
+  terminalBenefits?: TerminalBenefitSettlementItem[];
+  terminalBenefitsTotal?: number;
 
-    pension: number;
-    paye: number;
+  grossPay: number;
+  taxableGross: number;
 
-    salaryAdvance: number;
-    outstandingLoans: number;
-    otherDeduction: number;
+  pension: number;
+  paye: number;
 
-    totalDeduction: number;
-    takeHome: number;
+  salaryAdvance: number;
+  outstandingLoans: number;
+  otherDeduction: number;
 
-    exchangeRate: number;
-    pensionType: string;
+  totalDeduction: number;
+  takeHome: number;
+
+  exchangeRate: number;
+  pensionType: string;
 }
 
 export interface EmployeeTermination {
-    id: string;
-    
-    employeeId: string;
-    employeeNumber: string;
+  id: string;
+  companyId?: string;
 
-    employeeName: string;
-    department: string;
-    costCode: string;
+  employeeId: string;
+  employeeNumber: string;
 
-    employmentDate: string;
-    terminationDate: string;
-    reason: string;
+  employeeName: string;
+  department: string;
+  costCode: string;
 
-    settlement: TerminationSettlement;
+  employmentDate: string;
+  terminationDate: string;
+  yearsOfService?: number;
+  reason: string;
 
-    terminatedAt: string;
+  status?: TerminationStatus;
+  submittedBy?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  rejectionReason?: string;
+
+  settlement: TerminationSettlement;
+
+  terminatedAt: string;
 }

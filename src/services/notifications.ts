@@ -11,6 +11,7 @@ import {
   NOTIFICATIONS_UPDATED_EVENT,
 } from "./notificationLogger";
 import { fetchPayrollRuns } from "./payrollRuns";
+import { fetchTerminations } from "./terminations";
 import type { User } from "../types/authTypes";
 import type {
   NotificationCategory,
@@ -172,15 +173,23 @@ export async function fetchPendingReviewItems(
 ): Promise<PendingReviewItem[]> {
   if (!companyId || !user) return [];
 
-  const [leaveRes, advanceRes, loanRes, incrementRes, payrollRes, employeesRes] =
-    await Promise.allSettled([
-      fetchLeaveWorkspaceData(companyId),
-      fetchAdvances(companyId),
-      fetchLoans(companyId),
-      fetchSalaryIncrementBatches(companyId),
-      fetchPayrollRuns(companyId),
-      fetchEmployees(companyId),
-    ]);
+  const [
+    leaveRes,
+    advanceRes,
+    loanRes,
+    incrementRes,
+    payrollRes,
+    employeesRes,
+    terminationRes,
+  ] = await Promise.allSettled([
+    fetchLeaveWorkspaceData(companyId),
+    fetchAdvances(companyId),
+    fetchLoans(companyId),
+    fetchSalaryIncrementBatches(companyId),
+    fetchPayrollRuns(companyId),
+    fetchEmployees(companyId),
+    fetchTerminations(companyId),
+  ]);
 
   const employeeNameById = new Map<string, string>(
     employeesRes.status === "fulfilled"
@@ -293,6 +302,27 @@ export async function fetchPendingReviewItems(
         subtitle: `${run.totals.employeeCount} employees • Net TZS ${Math.round(run.totals.totalNetPay).toLocaleString()}`,
         actionPath: "/payroll",
         createdAt: run.processedAt,
+        authorizedToApprove: canApprove,
+      });
+    }
+  }
+
+  if (
+    terminationRes.status === "fulfilled" &&
+    (canApproveTask(user, "termination") ||
+      hasModuleAccess(user, "employees", 1))
+  ) {
+    const canApprove = canApproveTask(user, "termination");
+    for (const term of terminationRes.value) {
+      if (term.status !== "Pending Approval") continue;
+      items.push({
+        id: `pending-termination-${term.id}`,
+        taskType: "termination",
+        categoryLabel: "Termination",
+        title: `${term.employeeName} — ${term.reason}`,
+        subtitle: `${term.employeeNumber} • Effective ${term.terminationDate} • Net TZS ${Math.round(term.settlement.takeHome).toLocaleString()}`,
+        actionPath: "/terminations",
+        createdAt: term.terminatedAt || term.terminationDate,
         authorizedToApprove: canApprove,
       });
     }

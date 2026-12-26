@@ -1,58 +1,170 @@
-import {useState, useMemo, useEffect, type ReactNode } from "react";
-import { TerminationContext } from "./TerminationContext";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useAuth } from "../hooks/useAuth";
+import {
+  createTerminationRecord,
+  deleteTerminationRecord,
+  fetchTerminations,
+  readLocalTerminations,
+  updateTerminationStatusRecord,
+  writeLocalTerminations,
+} from "../services/terminations";
 import type { EmployeeTermination } from "../types/termination";
+import { TerminationContext } from "./TerminationContext";
 
-const STORAGE_KEY = "payroll_employee_terminations";
+export function TerminationProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const companyId = user?.companyId ?? null;
 
-function loadTerminations(): EmployeeTermination[] {
-    try {
-        const stored = localStorage.getItem(STORAGE_KEY);
+  const [terminations, setTerminations] = useState<EmployeeTermination[]>(() =>
+    readLocalTerminations(companyId),
+  );
+  const [loadedCompanyId, setLoadedCompanyId] = useState<string | null>(null);
 
-        if (!stored) {
-            return [];
+  const loading = Boolean(companyId) && loadedCompanyId !== companyId;
+
+  useEffect(() => {
+    if (!companyId) return;
+    let cancelled = false;
+
+    async function load() {
+      try {
+        const rows = await fetchTerminations(companyId!);
+        if (!cancelled) {
+          setTerminations(rows);
         }
-
-        const parsed = JSON.parse(stored);
-
-        return Array.isArray(parsed) ? parsed : [];
-    } catch {
-        return [];
+      } finally {
+        if (!cancelled) {
+          setLoadedCompanyId(companyId);
+        }
+      }
     }
-}
 
-export function TerminationProvider({
-    children,
-}: {
-    children: ReactNode;
-}) {
-    const [terminations, setTerminations] = useState<EmployeeTermination[]>(loadTerminations);
-
-    useEffect(() => {
-        localStorage.setItem( STORAGE_KEY, JSON.stringify(terminations));
-    }, [terminations]);
-
-    const addTermination = (
-        termination: EmployeeTermination,
-    ) => {
-        setTerminations((current) => [...current, termination]);
+    void load();
+    return () => {
+      cancelled = true;
     };
+  }, [companyId]);
 
-    const getTermination = (employeeId: string) => terminations.find((termination) => termination.employeeId === employeeId);
+  const activeList = useMemo(
+    () => (companyId ? terminations : []),
+    [companyId, terminations],
+  );
 
-    const deleteTermination = (terminationId: string) => {
-        setTerminations((current) => current.filter((termination) => termination.id !== terminationId));
-    };
+  const addTermination = useCallback(
+    async (termination: EmployeeTermination): Promise<EmployeeTermination> => {
+      if (!companyId) {
+        setTerminations((current) => [termination, ...current]);
+        writeLocalTerminations(null, [termination, ...terminations]);
+        return termination;
+      }
 
-    const value = useMemo(() => ({
-        terminations,
-        addTermination,
-        getTermination,
-        deleteTermination,
-    }), [terminations]);
-    
-    return (
-        <TerminationContext.Provider value={value}>
-        {children}
-        </TerminationContext.Provider>
-    );
+      const saved = await createTerminationRecord(companyId, termination);
+      setTerminations((current) => [saved, ...current]);
+      return saved;
+    },
+    [companyId, terminations],
+  );
+
+  const approveTermination = useCallback(
+    async (
+      terminationId: string,
+      approverName?: string,
+    ): Promise<EmployeeTermination> => {
+      if (!companyId) {
+        throw new Error("No active company selected.");
+      }
+
+      const updated = await updateTerminationStatusRecord({
+        companyId,
+        id: terminationId,
+        status: "Completed",
+        approverName,
+      });
+
+      setTerminations((current) =>
+        current.map((t) => (t.id === updated.id ? updated : t)),
+      );
+      return updated;
+    },
+    [companyId],
+  );
+
+  const rejectTermination = useCallback(
+    async (
+      terminationId: string,
+      reason?: string,
+      approverName?: string,
+    ): Promise<EmployeeTermination> => {
+      if (!companyId) {
+        throw new Error("No active company selected.");
+      }
+
+      const updated = await updateTerminationStatusRecord({
+        companyId,
+        id: terminationId,
+        status: "Rejected",
+        rejectionReason: reason,
+        approverName,
+      });
+
+      setTerminations((current) =>
+        current.map((t) => (t.id === updated.id ? updated : t)),
+      );
+      return updated;
+    },
+    [companyId],
+  );
+
+  const getTermination = useCallback(
+    (employeeId: string) =>
+      activeList.find(
+        (termination) =>
+          termination.employeeId === employeeId &&
+          termination.status !== "Rejected",
+      ),
+    [activeList],
+  );
+
+  const deleteTermination = useCallback(
+    async (terminationId: string) => {
+      if (!companyId) {
+        setTerminations((current) =>
+          current.filter((t) => t.id !== terminationId),
+        );
+        return;
+      }
+      await deleteTerminationRecord(companyId, terminationId);
+      setTerminations((current) =>
+        current.filter((t) => t.id !== terminationId),
+      );
+    },
+    [companyId],
+  );
+
+  const value = useMemo(
+    () => ({
+      terminations: activeList,
+      loading,
+      addTermination,
+      approveTermination,
+      rejectTermination,
+      getTermination,
+      deleteTermination,
+    }),
+    [
+      activeList,
+      loading,
+      addTermination,
+      approveTermination,
+      rejectTermination,
+      getTermination,
+      deleteTermination,
+    ],
+  );
+
+  return (
+    <TerminationContext.Provider value={value}>
+      {children}
+    </TerminationContext.Provider>
+  );
 }
