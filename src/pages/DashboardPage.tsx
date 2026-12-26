@@ -11,6 +11,7 @@ import {
   GlobalIncrementModal,
   type IncrementEmployee,
 } from "../features/modals/GlobalincrementModal";
+import { Link } from "react-router-dom";
 import { IndividualIncrementModal } from "../features/modals/IndividualincrementModal";
 import DashboardLeaveWorkspace from "../components/dashboard/dashboardLeaveWorkspace";
 import { PensionReceiptsModal } from "../features/modals/PensionReceiptsModal";
@@ -624,7 +625,7 @@ export function DashboardPage() {
             FOOTER STATUS
         ========================================================= */}
         <div className="mt-10 flex flex-col gap-2 border-t border-[var(--color-border)] pt-5 text-[10px] text-[var(--color-text-muted)] sm:flex-row sm:items-center sm:justify-between">
-          <span>ME-COMPUTER SOFTWARE LTD</span>
+          <span><Link to="https://mecs.co.tz">ME-COMPUTER SOFTWARE LTD</Link></span>
           <button
             type="button"
             onClick={() => void systemHealth.refresh()}

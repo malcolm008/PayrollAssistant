@@ -17,10 +17,10 @@ export type TerminalBenefitInput = {
   picklistItemId?: string | null;
   name: string;
   description: string;
-  calculationMethod: TerminalBenefitCalculationMethod;
-  defaultValue: number;
-  taxable: boolean;
-  pensionable: boolean;
+  calculationMethod?: TerminalBenefitCalculationMethod;
+  defaultValue?: number;
+  taxable?: boolean;
+  pensionable?: boolean;
   active: boolean;
 };
 
@@ -104,6 +104,11 @@ export async function createTerminalBenefitRow(
   const name = input.name.trim();
   if (!name) throw new Error("Enter a name.");
 
+  const calcMethod = input.calculationMethod ?? "manual";
+  const defaultVal = Number(input.defaultValue ?? 0);
+  const taxable = input.taxable ?? true;
+  const pensionable = input.pensionable ?? false;
+
   const { data, error } = await supabase
     .from("terminal_benefits")
     .insert({
@@ -111,10 +116,10 @@ export async function createTerminalBenefitRow(
       picklist_item_id:   input.picklistItemId ?? null,
       name,
       description:        input.description.trim(),
-      calculation_method: input.calculationMethod,
-      default_value:      Number(input.defaultValue || 0),
-      taxable:            input.taxable,
-      pensionable:        input.pensionable,
+      calculation_method: calcMethod,
+      default_value:      defaultVal,
+      taxable,
+      pensionable,
       active:             input.active,
     })
     .select(EXTENDED_COLUMNS)
@@ -136,10 +141,10 @@ export async function createTerminalBenefitRow(
     raiseError(legacy.error, `"${name}" already exists.`);
     return mapRow({
       ...(legacy.data as unknown as TerminalBenefitRow),
-      calculation_method: input.calculationMethod,
-      default_value:      input.defaultValue,
-      taxable:            input.taxable,
-      pensionable:        input.pensionable,
+      calculation_method: calcMethod,
+      default_value:      defaultVal,
+      taxable,
+      pensionable,
     });
   }
 
