@@ -11,10 +11,21 @@ export interface User {
   approvingTasks?: ApprovalTaskType[];
 }
 
+export interface SuperAdminUser {
+  id: string;
+  userId: string;
+  fullName: string;
+  email: string;
+  active: boolean;
+  createdAt?: string;
+}
+
 export interface Company {
   id: string;
   name: string;
   code: string;
+  subscriptionStatus?: "Active" | "Grace Period" | "Expired" | "Suspended";
+  subscriptionEndDate?: string;
 }
 
 export interface LoginResult {
@@ -25,9 +36,12 @@ export interface LoginResult {
 export interface AuthContextType {
   user: User | null;
   company: Company | null;
+  superAdmin: SuperAdminUser | null;
   isAuthenticated: boolean;
+  isSuperAdmin: boolean;
   loading: boolean;
   login: (email: string, password: string) => Promise<LoginResult>;
+  loginSuperAdmin: (email: string, password: string) => Promise<LoginResult>;
   logout: () => Promise<void>;
   selectCompany: (company: Company) => void;
   refreshApprovalTasks: () => Promise<void>;

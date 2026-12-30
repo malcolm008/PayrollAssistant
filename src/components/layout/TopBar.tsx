@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Settings,
   ShieldAlert,
+  ShieldCheck,
   Smartphone,
   TrendingUp,
   Users,
@@ -41,7 +42,7 @@ interface TopBarProps {
 }
 
 export function TopBar({ sidebarCollapsed, onOpenMobileMenu }: TopBarProps) {
-  const { user, company, logout } = useAuth();
+  const { user, company, isSuperAdmin, logout } = useAuth();
   const navigate = useNavigate();
   const {
     canInstall,
@@ -410,6 +411,21 @@ export function TopBar({ sidebarCollapsed, onOpenMobileMenu }: TopBarProps) {
                 </div>
 
                 <div className="p-1.5">
+                  {isSuperAdmin && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        navigate("/owner");
+                      }}
+                      className="mb-1 flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold text-[var(--color-brand)] transition-colors hover:bg-[var(--color-brand-soft)]"
+                    >
+                      <ShieldCheck size={15} />
+                      System Owner Console
+                    </button>
+                  )}
+
                   {!isInstalled && (
                     <button
                       type="button"

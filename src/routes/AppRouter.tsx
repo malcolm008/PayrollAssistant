@@ -11,6 +11,8 @@ import { AppLayout } from "../layouts/AppLayout";
 import { CompanySelectPage } from "../pages/auth/CompanySelectPage";
 import { LoginPage } from "../pages/auth/LoginPage";
 import { ResetPasswordPage } from "../pages/auth/ResetPasswordPage";
+import { OwnerConsolePage } from "../pages/owner/OwnerConsolePage";
+import { OwnerLoginPage } from "../pages/owner/OwnerLoginPage";
 import { DashboardPage } from "../pages/DashboardPage";
 import { EmployeesPage } from "../pages/employees/EmployeesPage";
 import SettingsPage from "../pages/settings/SettingsPage";
@@ -80,6 +82,28 @@ function AdminRoute({
   return children;
 }
 
+function SuperAdminRoute({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
+  const { isSuperAdmin, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[var(--color-bg)]">
+        <Spinner size={24} />
+      </div>
+    );
+  }
+
+  if (!isSuperAdmin) {
+    return <Navigate to="/owner/login" replace />;
+  }
+
+  return children;
+}
+
 function AuthenticatedLayout({
   children,
 }: {
@@ -139,6 +163,28 @@ export function AppRouter() {
           <AuthLayout>
             <ResetPasswordPage />
           </AuthLayout>
+        }
+      />
+
+      {/* ========================= */}
+      {/* SYSTEM OWNER (SUPER ADMIN)*/}
+      {/* ========================= */}
+
+      <Route
+        path="/owner/login"
+        element={
+          <AuthLayout>
+            <OwnerLoginPage />
+          </AuthLayout>
+        }
+      />
+
+      <Route
+        path="/owner"
+        element={
+          <SuperAdminRoute>
+            <OwnerConsolePage />
+          </SuperAdminRoute>
         }
       />
 

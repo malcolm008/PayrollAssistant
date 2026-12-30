@@ -72,14 +72,18 @@ export function useTerminalBenefits() {
 
       if (duplicate) throw new Error(`"${name}" already exists.`);
 
+      const existing = ignoreId
+        ? activeList.find((benefit) => benefit.id === ignoreId)
+        : undefined;
+
       return {
         picklistItemId:    input.picklistItemId ?? null,
         name,
         description:       input.description.trim(),
-        calculationMethod: input.calculationMethod ?? "manual",
-        defaultValue:      Number(input.defaultValue || 0),
-        taxable:           input.taxable ?? true,
-        pensionable:       input.pensionable ?? false,
+        calculationMethod: input.calculationMethod ?? existing?.calculationMethod ?? "manual",
+        defaultValue:      input.defaultValue !== undefined ? Number(input.defaultValue || 0) : (existing?.defaultValue ?? 0),
+        taxable:           input.taxable ?? existing?.taxable ?? true,
+        pensionable:       input.pensionable ?? existing?.pensionable ?? false,
         active:            input.active,
       };
     },

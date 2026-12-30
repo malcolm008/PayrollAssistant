@@ -2,8 +2,10 @@ import {
   ArrowRight,
   Search,
   Landmark,
+  ShieldCheck,
 } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
 import { Input } from "../../components/ui/Input";
@@ -134,8 +136,16 @@ export function CompanySelectPage({
                     </div>
 
                     <div className="min-w-0 flex-1">
-                      <div className="truncate text-sm font-semibold text-[var(--color-text)]">
-                        {company.name}
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-semibold text-[var(--color-text)]">
+                          {company.name}
+                        </span>
+                        {(company.subscriptionStatus === "Suspended" ||
+                          company.subscriptionStatus === "Expired") && (
+                          <span className="shrink-0 rounded-full bg-[var(--color-danger)]/15 px-2 py-0.5 text-[10px] font-semibold text-[var(--color-danger)]">
+                            {company.subscriptionStatus}
+                          </span>
+                        )}
                       </div>
                     </div>
 
@@ -171,9 +181,18 @@ export function CompanySelectPage({
         </div>
       </Card>
 
-      <p className="mt-5 text-center text-[11px] text-[var(--color-text-disabled)]">
-        Authorized access to subscribed organizations only.
-      </p>
+      <div className="mt-5 flex flex-col items-center gap-2 text-center">
+        <p className="text-[11px] text-[var(--color-text-disabled)]">
+          Authorized access to subscribed organizations only.
+        </p>
+        <Link
+          to="/owner/login"
+          className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-brand)]"
+        >
+          <ShieldCheck size={13} />
+          System Owner Console
+        </Link>
+      </div>
     </div>
   );
 }
