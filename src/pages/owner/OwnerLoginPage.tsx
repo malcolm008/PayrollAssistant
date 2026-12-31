@@ -67,10 +67,10 @@ export function OwnerLoginPage() {
 
             <div>
               <h1 className="text-lg font-semibold text-[var(--color-text)]">
-                System Owner Console
+                Payroll Assistance | Control Console
               </h1>
               <p className="mt-1 text-xs text-[var(--color-text-muted)]">
-                Restricted to authorized ME-Computer Software owners
+                Restricted to authorized ME-Computer Software Ltd owners
               </p>
             </div>
           </div>

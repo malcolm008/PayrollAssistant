@@ -100,6 +100,7 @@ export interface PlatformOperatingCost {
 export interface PlatformProjectionSettings {
   id: number;
   defaultAnnualFee: number;
+  usdExchangeRate: number;
   currency: string;
   expectedNewCompaniesYearly: number;
   expectedRenewalRatePercent: number;

@@ -42,6 +42,7 @@ export interface AuthContextType {
   loading: boolean;
   login: (email: string, password: string) => Promise<LoginResult>;
   loginSuperAdmin: (email: string, password: string) => Promise<LoginResult>;
+  switchCompanyWorkspace: (companyId: string) => Promise<boolean>;
   logout: () => Promise<void>;
   selectCompany: (company: Company) => void;
   refreshApprovalTasks: () => Promise<void>;

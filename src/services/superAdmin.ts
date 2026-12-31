@@ -17,7 +17,8 @@ import type {
 
 const DEFAULT_SETTINGS: PlatformProjectionSettings = {
   id: 1,
-  defaultAnnualFee: 1_200_000,
+  defaultAnnualFee: 1_800_000,
+  usdExchangeRate: 2_700,
   currency: "TZS",
   expectedNewCompaniesYearly: 6,
   expectedRenewalRatePercent: 92,
@@ -106,11 +107,24 @@ function mapCost(row: Record<string, unknown>): PlatformOperatingCost {
   };
 }
 
+function mapAdminMembership(row: Record<string, unknown>): OwnerCompanyAdminRecord {
+  return {
+    id:        String(row.user_id),
+    companyId: String(row.company_id),
+    fullName:  String(row.full_name ?? ""),
+    email:     String(row.email ?? ""),
+    role:      "administrator",
+    status:    row.status === "Inactive" ? "Inactive" : "Active",
+    createdAt: String(row.created_at ?? ""),
+  };
+}
+
 function mapSettings(row: Record<string, unknown> | null): PlatformProjectionSettings {
   if (!row) return DEFAULT_SETTINGS;
   return {
     id:                         Number(row.id ?? 1),
-    defaultAnnualFee:           Number(row.default_annual_fee ?? 1_200_000),
+    defaultAnnualFee:           Number(row.default_annual_fee ?? 1_800_000),
+    usdExchangeRate:            Math.max(100, Number(row.usd_exchange_rate ?? 2_700)),
     currency:                   String(row.currency ?? "TZS"),
     expectedNewCompaniesYearly: Number(row.expected_new_companies_yearly ?? 6),
     expectedRenewalRatePercent: Number(row.expected_renewal_rate_percent ?? 92),
@@ -168,10 +182,11 @@ async function invokeSuperAdminFunction<T>(body: Record<string, unknown>): Promi
 }
 
 export async function fetchOwnerOverviewSnapshot(): Promise<OwnerOverviewSnapshot> {
-  // Direct RLS-backed query works immediately once migration 028 is applied
+  // Direct RLS-backed query works immediately once migration 028/029 are applied
   const [
     companiesRes,
     profilesRes,
+    membershipsRes,
     employeesRes,
     subsRes,
     paymentsRes,
@@ -188,6 +203,10 @@ export async function fetchOwnerOverviewSnapshot(): Promise<OwnerOverviewSnapsho
     supabase
       .from("profiles")
       .select("id, company_id, full_name, email, role, status, created_at")
+      .order("full_name"),
+    supabase
+      .from("company_admin_memberships")
+      .select("user_id, company_id, full_name, email, role, status, created_at")
       .order("full_name"),
     supabase.from("employees").select("id, company_id, status"),
     supabase.from("company_subscriptions").select("*").order("end_date"),
@@ -209,9 +228,23 @@ export async function fetchOwnerOverviewSnapshot(): Promise<OwnerOverviewSnapsho
 
   if (companiesRes.error) throw new Error(companiesRes.error.message);
 
+  // Merge single-company profile rows + multi-company admin memberships (deduped per user+company)
+  const mappedProfiles = ((profilesRes.data ?? []) as Record<string, unknown>[]).map(mapAdmin);
+  const mappedMemberships = membershipsRes.error
+    ? []
+    : ((membershipsRes.data ?? []) as Record<string, unknown>[]).map(mapAdminMembership);
+
+  const mergedAdminsMap = new Map<string, OwnerCompanyAdminRecord>();
+  for (const p of mappedProfiles) {
+    mergedAdminsMap.set(`${p.id}:${p.companyId}`, p);
+  }
+  for (const m of mappedMemberships) {
+    mergedAdminsMap.set(`${m.id}:${m.companyId}`, m);
+  }
+
   return {
     companies:          ((companiesRes.data ?? []) as Record<string, unknown>[]).map(mapCompany),
-    profiles:           ((profilesRes.data ?? []) as Record<string, unknown>[]).map(mapAdmin),
+    profiles:           Array.from(mergedAdminsMap.values()),
     employees:          ((employeesRes.data ?? []) as { id: string; company_id: string; status: "Active" | "Inactive" }[]).map((e) => ({
       id:        e.id,
       companyId: e.company_id,
@@ -351,12 +384,14 @@ export async function addCompanyAdministrator(payload: {
 
 export async function toggleCompanyAdminStatus(params: {
   userId: string;
+  companyId?: string;
   status: "Active" | "Inactive";
 }): Promise<void> {
   await invokeSuperAdminFunction({
-    action:  "update_company_admin",
-    user_id: params.userId,
-    status:  params.status,
+    action:     "update_company_admin",
+    user_id:    params.userId,
+    company_id: params.companyId,
+    status:     params.status,
   });
 }
 
@@ -490,6 +525,9 @@ export async function saveProjectionSettings(
   };
   if (patch.defaultAnnualFee !== undefined) {
     row.default_annual_fee = Number(patch.defaultAnnualFee || 0);
+  }
+  if (patch.usdExchangeRate !== undefined) {
+    row.usd_exchange_rate = Math.max(100, Number(patch.usdExchangeRate || 2700));
   }
   if (patch.expectedNewCompaniesYearly !== undefined) {
     row.expected_new_companies_yearly = Math.max(

@@ -156,7 +156,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         fetchSuperAdminProfile(authUser.id),
       ]);
 
-      if (!profileData) {
+      let activeProfile = profileData;
+
+      if (!activeProfile || activeProfile.user.companyId !== company.id) {
+        // Attempt controlled multi-company admin / owner workspace switch
+        const { error: switchErr } = await supabase.rpc("switch_active_company", {
+          p_company_id: company.id,
+        });
+
+        if (!switchErr) {
+          activeProfile = await fetchUserProfile(authUser.id);
+        }
+      }
+
+      if (!activeProfile) {
         await signOut();
         return {
           ok: false,
@@ -164,7 +177,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
       }
 
-      if (profileData.user.status !== "Active") {
+      if (activeProfile.user.status !== "Active") {
         await signOut();
         return {
           ok: false,
@@ -172,7 +185,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         };
       }
 
-      if (profileData.user.companyId !== company.id) {
+      if (activeProfile.user.companyId !== company.id) {
         await signOut();
         return {
           ok: false,
@@ -190,8 +203,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
 
       setSuperAdmin(ownerData?.active ? ownerData : null);
-      setUser(profileData.user);
-      setCompany(profileData.company);
+      setUser(activeProfile.user);
+      setCompany(activeProfile.company);
       return { ok: true };
     } catch (err) {
       const message =
@@ -253,6 +266,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setCompany(selectedCompany);
   };
 
+  const switchCompanyWorkspace = useCallback(
+    async (companyId: string): Promise<boolean> => {
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (!session?.user) return false;
+
+      const { error } = await supabase.rpc("switch_active_company", {
+        p_company_id: companyId,
+      });
+      if (error) return false;
+
+      const refreshed = await fetchUserProfile(session.user.id);
+      if (!refreshed) return false;
+      setUser(refreshed.user);
+      setCompany(refreshed.company);
+      return true;
+    },
+    [],
+  );
+
   const refreshApprovalTasks = useCallback(async () => {
     if (!user) return;
     const approvingTasks = await fetchUserApprovalTasks(user.id, user.companyId);
@@ -274,6 +308,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         loading,
         login,
         loginSuperAdmin,
+        switchCompanyWorkspace,
         logout,
         selectCompany,
         refreshApprovalTasks,

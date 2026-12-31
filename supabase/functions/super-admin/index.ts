@@ -108,6 +108,7 @@ Deno.serve(async (req: Request) => {
       const [
         companiesRes,
         profilesRes,
+        membershipsRes,
         employeesRes,
         subsRes,
         paymentsRes,
@@ -122,6 +123,10 @@ Deno.serve(async (req: Request) => {
         adminClient
           .from("profiles")
           .select("id, company_id, full_name, email, role, status, created_at")
+          .order("full_name"),
+        adminClient
+          .from("company_admin_memberships")
+          .select("id, user_id, company_id, full_name, email, role, status, created_at")
           .order("full_name"),
         adminClient
           .from("employees")
@@ -153,6 +158,7 @@ Deno.serve(async (req: Request) => {
         ok: true,
         companies: companiesRes.data ?? [],
         profiles: profilesRes.data ?? [],
+        adminMemberships: membershipsRes.data ?? [],
         employees: employeesRes.data ?? [],
         subscriptions: subsRes.data ?? [],
         payments: paymentsRes.data ?? [],
@@ -238,19 +244,25 @@ Deno.serve(async (req: Request) => {
       }
 
       let adminUserId: string | undefined;
-      if (payload.admin_full_name?.trim() && payload.admin_email?.trim()) {
+      const targetAdminEmail = (payload.admin_email || ownerRow.email).trim().toLowerCase();
+      const targetAdminName = (payload.admin_full_name || ownerRow.full_name).trim();
+
+      if (targetAdminEmail) {
         const createdAdmin = await provisionCompanyAdmin(adminClient, {
+          supabaseUrl,
+          anonKey,
           companyId: company.id,
-          fullName: payload.admin_full_name,
-          email: payload.admin_email,
+          fullName: targetAdminName,
+          email: targetAdminEmail,
           password: payload.admin_password,
+          verifyExistingPassword: true,
         });
         if (!createdAdmin.ok) {
           return json({
             ok: true,
             company,
             subscription,
-            warning: `Company created, but initial admin failed: ${createdAdmin.error}`,
+            warning: `Company created, but initial admin link failed: ${createdAdmin.error}`,
           });
         }
         adminUserId = createdAdmin.userId;
@@ -302,6 +314,8 @@ Deno.serve(async (req: Request) => {
       }
 
       const res = await provisionCompanyAdmin(adminClient, {
+        supabaseUrl,
+        anonKey,
         companyId: payload.company_id,
         fullName: payload.admin_full_name,
         email: payload.admin_email,
@@ -320,6 +334,28 @@ Deno.serve(async (req: Request) => {
       const patch: Record<string, unknown> = {};
       if (payload.full_name !== undefined) patch.full_name = payload.full_name.trim();
       if (payload.status !== undefined) patch.status = payload.status;
+
+      if (payload.company_id) {
+        await adminClient
+          .from("company_admin_memberships")
+          .update(patch)
+          .eq("user_id", payload.user_id)
+          .eq("company_id", payload.company_id);
+
+        const { data: prof } = await adminClient
+          .from("profiles")
+          .select("company_id")
+          .eq("id", payload.user_id)
+          .maybeSingle();
+
+        if (prof?.company_id === payload.company_id) {
+          await adminClient
+            .from("profiles")
+            .update(patch)
+            .eq("id", payload.user_id);
+        }
+        return json({ ok: true });
+      }
 
       const { error } = await adminClient
         .from("profiles")
@@ -431,33 +467,81 @@ Deno.serve(async (req: Request) => {
 async function provisionCompanyAdmin(
   admin: ReturnType<typeof createClient>,
   params: {
+    supabaseUrl: string;
+    anonKey: string;
     companyId: string;
     fullName: string;
     email: string;
     password?: string;
+    verifyExistingPassword?: boolean;
   },
 ): Promise<{ ok: boolean; userId?: string; error?: string; status?: number }> {
   const email = params.email.trim().toLowerCase();
   const fullName = params.fullName.trim();
 
-  if (params.password !== undefined && params.password.length > 0 && params.password.length < 8) {
-    return { ok: false, error: "Initial password must be at least 8 characters.", status: 400 };
+  if (params.password !== undefined && params.password.length > 0 && params.password.length < 6) {
+    return { ok: false, error: "Password must be at least 6 characters.", status: 400 };
   }
 
   const { data: existingProfile } = await admin
     .from("profiles")
-    .select("id")
+    .select("id, full_name, company_id")
     .eq("email", email)
     .maybeSingle();
 
   if (existingProfile) {
-    return { ok: false, error: "An account with that email already exists.", status: 409 };
+    // Allow an existing administrator / owner account to be linked cleanly to an additional company
+    if (params.verifyExistingPassword) {
+      if (!params.password) {
+        return {
+          ok: false,
+          error: "Enter your account password to authorize linking this company administrator.",
+          status: 400,
+        };
+      }
+
+      const verifyClient = createClient(params.supabaseUrl, params.anonKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const { error: signInErr } = await verifyClient.auth.signInWithPassword({
+        email,
+        password: params.password,
+      });
+
+      if (signInErr) {
+        return {
+          ok: false,
+          error: "Entered password did not match this administrator account.",
+          status: 401,
+        };
+      }
+    }
+
+    const { error: membershipErr } = await admin
+      .from("company_admin_memberships")
+      .upsert(
+        {
+          user_id: existingProfile.id,
+          company_id: params.companyId,
+          full_name: fullName || existingProfile.full_name,
+          email,
+          role: "administrator",
+          status: "Active",
+        },
+        { onConflict: "user_id,company_id" },
+      );
+
+    if (membershipErr) {
+      return { ok: false, error: membershipErr.message, status: 500 };
+    }
+
+    return { ok: true, userId: existingProfile.id };
   }
 
   const siteUrl = Deno.env.get("SITE_URL")?.replace(/\/+$/, "");
   let userId: string;
 
-  if (params.password && params.password.length >= 8) {
+  if (params.password && params.password.length >= 6) {
     const { data: created, error: createErr } = await admin.auth.admin.createUser({
       email,
       password: params.password,
@@ -501,6 +585,18 @@ async function provisionCompanyAdmin(
     await admin.auth.admin.deleteUser(userId);
     return { ok: false, error: insertErr.message, status: 500 };
   }
+
+  await admin.from("company_admin_memberships").upsert(
+    {
+      user_id: userId,
+      company_id: params.companyId,
+      full_name: fullName,
+      email,
+      role: "administrator",
+      status: "Active",
+    },
+    { onConflict: "user_id,company_id" },
+  );
 
   return { ok: true, userId };
 }

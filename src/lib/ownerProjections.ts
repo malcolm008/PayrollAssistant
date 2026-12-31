@@ -8,6 +8,8 @@ import type {
   SubscriptionPaymentRecord,
 } from "../types/superAdmin";
 
+export type DisplayCurrency = "TZS" | "USD" | "BOTH";
+
 export interface MonthlyProjectionRow {
   monthKey: string;
   label: string;
@@ -43,7 +45,96 @@ export interface OwnerMetricsSummary {
   projectedAnnualNetProfit: number;
   projectedMarginPercent: number;
   breakEvenCompanies: number;
+  averageFeePerCompany: number;
+  averageMonthlyEquivalentPerCompany: number;
+  effectivePerEmployeeMonthly: number;
 }
+
+export interface TanzaniaMarketTierBenchmark {
+  id: string;
+  name: string;
+  targetSegment: string;
+  annualTzs: number;
+  monthlyTzs: number;
+  affordabilityFit: string;
+  marketPosition: string;
+  recommended?: boolean;
+}
+
+/**
+ * Core feature modules verified in Payroll Assistant that establish its enterprise market value:
+ * 1. Multi-company Payroll & Tanzania Statutory Engine (PAYE, NSSF, PSSSF, ZSSF, WCF, SDL, Provident Fund)
+ * 2. Flexible Payment Variables Picklist, Custom Tax/Pension Rules & Salary Increments
+ * 3. Multi-level Approving Managers Governance & Live Notifications + Desktop/Mobile PWA
+ * 4. In-house, Tanzania Gov/HESLB & Commercial Bank Loans/Advances with auto payroll deduction
+ * 5. Time & Leave Calendar Engine (holiday seeding, applications & manager approval workflow)
+ * 6. ESP32/RFID Hardware Attendance Integration & Overtime Computation
+ * 7. Formula-Driven Terminal Benefits & Employee Termination Settlement Workflow
+ * 8. Cost Centers, GL Accounts & Balanced Double-Entry Payroll Journal Posting + Void Reversals
+ * 9. Branded Management/Statutory Reports with Company Logos & Signatories
+ */
+export const SYSTEM_CAPABILITY_VALUATION = [
+  {
+    module: "TZ Statutory Payroll & Income Tax Engine",
+    marketValueMonthlyTzs: 80_000,
+    highlights: "Period/General TRA PAYE bands, NSSF/PSSSF/ZSSF, WCF, SDL, PF & Payslip Broadcast",
+  },
+  {
+    module: "Accounting & Double-Entry GL Journal",
+    marketValueMonthlyTzs: 55_000,
+    highlights: "Cost Centers, GL Trial Balance, Account Allocation & one-click Journal Posting",
+  },
+  {
+    module: "Loans, Advances & Formula Terminations",
+    marketValueMonthlyTzs: 45_000,
+    highlights: "TZ HESLB/Bank loans, installments, Terminal Benefits rules & Final Settlement Slips",
+  },
+  {
+    module: "IoT RFID Attendance, Leave & Approval Matrix",
+    marketValueMonthlyTzs: 40_000,
+    highlights: "MFRC522 RFID sync, leave calendar seeding, multi-role Approving Managers & PWA",
+  },
+] as const;
+
+export const TANZANIA_MARKET_BENCHMARKS: TanzaniaMarketTierBenchmark[] = [
+  {
+    id: "penetration",
+    name: "SME Penetration License",
+    targetSegment: "Growing businesses (10–30 staff)",
+    annualTzs: 1_200_000,
+    monthlyTzs: 100_000,
+    affordabilityFit: "High affordability — matches basic cloud payroll rates (~TZS 3.3k–10k/staff/mo) while delivering full ERP-grade features.",
+    marketPosition: "Undercuts Workpay/ExactEHRM (~40–60% below market)",
+  },
+  {
+    id: "recommended",
+    name: "Tanzania Corporate Sweet-Spot",
+    targetSegment: "Established SMEs & Mid-Corporates (25–150 staff)",
+    annualTzs: 1_800_000,
+    monthlyTzs: 150_000,
+    affordabilityFit: "Optimal value — ~TZS 3,000/employee/mo at 50 staff; easily fits standard Tanzanian HR software budgets without per-seat shocks.",
+    marketPosition: "Recommended Full System Access yearly fee",
+    recommended: true,
+  },
+  {
+    id: "standard-enterprise",
+    name: "Enterprise Benchmark",
+    targetSegment: "Multi-department Corporates & NGOs (100–300+ staff)",
+    annualTzs: 2_400_000,
+    monthlyTzs: 200_000,
+    affordabilityFit: "Fair corporate pricing — TZS 200k/mo covers Payroll + GL + Attendance + Loans for up to 300+ staff (~TZS 800–2,000/staff/mo).",
+    marketPosition: "Aligned with TZ local mid-enterprise software (TZS 150k–400k/mo)",
+  },
+  {
+    id: "high-value",
+    name: "Institutional / High-Volume Value",
+    targetSegment: "Large Groups, Manufacturing & Parastatals",
+    annualTzs: 3_600_000,
+    monthlyTzs: 300_000,
+    affordabilityFit: "Still 50%+ cheaper than regional per-seat tools ($5/staff/mo = $3k–$9k/yr for 50–150 staff).",
+    marketPosition: "Full replacement value (~TZS 220k+/mo standalone)",
+  },
+];
 
 export function daysUntilDate(isoDate: string): number {
   if (!isoDate) return 0;
@@ -51,6 +142,16 @@ export function daysUntilDate(isoDate: string): number {
   const today = new Date();
   today.setHours(0, 0, 0, 0);
   return Math.round((target.getTime() - today.getTime()) / 86_400_000);
+}
+
+export function tzsToUsd(amountTzs: number, usdExchangeRate = 2_700): number {
+  const rate = Math.max(100, Number(usdExchangeRate || 2_700));
+  return Number(amountTzs || 0) / rate;
+}
+
+export function usdToTzs(amountUsd: number, usdExchangeRate = 2_700): number {
+  const rate = Math.max(100, Number(usdExchangeRate || 2_700));
+  return Math.round(Number(amountUsd || 0) * rate);
 }
 
 export function formatMoneyTzs(amount: number, currency = "TZS"): string {
@@ -63,6 +164,32 @@ export function formatMoneyTzs(amount: number, currency = "TZS"): string {
   } catch {
     return `${currency} ${Math.round(amount || 0).toLocaleString()}`;
   }
+}
+
+export function formatMoneyUsd(amountUsd: number): string {
+  try {
+    return new Intl.NumberFormat("en-US", {
+      style: "currency",
+      currency: "USD",
+      maximumFractionDigits: Math.abs(amountUsd) < 100 ? 2 : 0,
+    }).format(amountUsd || 0);
+  } catch {
+    return `$${Math.round(amountUsd || 0).toLocaleString()}`;
+  }
+}
+
+export function formatDualCurrency(
+  amountTzs: number,
+  usdExchangeRate = 2_700,
+  mode: DisplayCurrency = "BOTH",
+): { primary: string; secondary: string } {
+  const tzsStr = formatMoneyTzs(amountTzs);
+  const usdStr = formatMoneyUsd(tzsToUsd(amountTzs, usdExchangeRate));
+
+  if (mode === "USD") {
+    return { primary: usdStr, secondary: tzsStr };
+  }
+  return { primary: tzsStr, secondary: usdStr };
 }
 
 export function buildOwnerMetricsSummary(params: {
@@ -95,9 +222,13 @@ export function buildOwnerMetricsSummary(params: {
     (s) => s.status === "Expired" || s.status === "Suspended",
   ).length;
 
-  const totalAdmins = profiles.filter(
-    (p) => p.role === "administrator" && p.status === "Active",
-  ).length;
+  const uniqueActiveAdmins = new Set(
+    profiles
+      .filter((p) => p.role === "administrator" && p.status === "Active")
+      .map((p) => p.email.toLowerCase()),
+  );
+  const totalAdmins = uniqueActiveAdmins.size;
+
   const activeEmployeesTotal = employees.filter(
     (e) => e.status === "Active",
   ).length;
@@ -130,6 +261,16 @@ export function buildOwnerMetricsSummary(params: {
   const breakEvenCompanies =
     annualOperatingCost > 0 ? Math.ceil(annualOperatingCost / fee) : 0;
 
+  const averageFeePerCompany =
+    activeSubs.length > 0 ? Math.round(activeArr / activeSubs.length) : fee;
+  const averageMonthlyEquivalentPerCompany = Math.round(
+    averageFeePerCompany / 12,
+  );
+  const effectivePerEmployeeMonthly =
+    activeEmployeesTotal > 0
+      ? Math.round(activeArr / 12 / activeEmployeesTotal)
+      : 0;
+
   return {
     totalCompanies: companies.length,
     activeSubscriptions: activeSubs.length,
@@ -145,6 +286,9 @@ export function buildOwnerMetricsSummary(params: {
     projectedAnnualNetProfit,
     projectedMarginPercent,
     breakEvenCompanies,
+    averageFeePerCompany,
+    averageMonthlyEquivalentPerCompany,
+    effectivePerEmployeeMonthly,
   };
 }
 
@@ -179,7 +323,6 @@ export function build12MonthProfitProjection(params: {
       year: "numeric",
     });
 
-    // Existing subscriptions whose annual endDate falls in this month-of-year
     const renewalsInMonth = subscriptions.filter((sub) => {
       if (sub.status === "Suspended") return false;
       const endMonth = String(sub.endDate || "").slice(5, 7);

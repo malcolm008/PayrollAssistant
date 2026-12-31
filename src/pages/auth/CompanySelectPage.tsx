@@ -190,7 +190,7 @@ export function CompanySelectPage({
           className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--color-text-muted)] transition-colors hover:text-[var(--color-brand)]"
         >
           <ShieldCheck size={13} />
-          System Owner Console
+          Payroll Assistance | Control Console
         </Link>
       </div>
     </div>
